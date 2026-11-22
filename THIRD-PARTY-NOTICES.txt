@@ -22,8 +22,8 @@ The GNU General Public License version 3 is reproduced at the end of this file.
 -------------------------------------------------------------------------------
 @cyphras/private 0.3.1, Apache-2.0, https://github.com/cyphras/cyphras-contracts
 ejs 3.1.10, Apache-2.0, https://github.com/mde/ejs
-stellar-identicon-js 1.0.0, ISC, https://github.com/Lobstrco/stellar-identicon-js
 web-worker 1.2.0, Apache-2.0, https://github.com/developit/web-worker
+stellar-identicon-js 1.0.0 (ported), Apache-2.0, https://github.com/Lobstrco/stellar-identicon-js
 
                                  Apache License
                            Version 2.0, January 2004
@@ -1219,7 +1219,7 @@ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 OTHER DEALINGS IN THE SOFTWARE.
 
 -------------------------------------------------------------------------------
-bip39 3.1.0, ISC, https://github.com/bitcoinjs/bip39
+bip39 3.1.2, ISC, https://github.com/bitcoinjs/bip39
 
 Copyright (c) 2014, Wei Lu <luwei.here@gmail.com> and Daniel Cousens <email@dcousens.com>
 
@@ -2134,7 +2134,7 @@ jake 10.9.4, Apache-2.0, https://github.com/jakejs/jake
 The package ships no license file; its package.json declares Apache-2.0.
 
 -------------------------------------------------------------------------------
-follow-redirects 1.16.0, MIT, https://github.com/follow-redirects/follow-redirects
+follow-redirects 1.16.2, MIT, https://github.com/follow-redirects/follow-redirects
 
 Copyright 2014–present Olivier Lalonde <olalonde@gmail.com>, James Talmage <james@talmage.io>, Ruben Verborgh
 
@@ -2181,7 +2181,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 -------------------------------------------------------------------------------
-form-data 4.0.5, MIT, https://github.com/form-data/form-data
+form-data 4.0.6, MIT, https://github.com/form-data/form-data
 
 Copyright (c) 2012 Felix Geisendörfer (felix@debuggable.com) and contributors
 
@@ -2377,7 +2377,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 -------------------------------------------------------------------------------
-hasown 2.0.3, MIT, https://github.com/inspect-js/hasOwn
+hasown 2.0.4, MIT, https://github.com/inspect-js/hasOwn
 set-function-length 1.2.2, MIT, https://github.com/ljharb/set-function-length
 
 MIT License
@@ -2791,7 +2791,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 -------------------------------------------------------------------------------
-react-router 7.15.1, MIT, https://github.com/remix-run/react-router
+react-router 7.18.5, MIT, https://github.com/remix-run/react-router
 
 MIT License
 
@@ -3113,7 +3113,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 -------------------------------------------------------------------------------
-underscore 1.13.6, MIT, https://github.com/jashkenas/underscore
+underscore 1.13.8, MIT, https://github.com/jashkenas/underscore
 
 Copyright (c) 2009-2022 Jeremy Ashkenas, Julian Gonggrijp, and DocumentCloud and Investigative Reporters & Editors
 

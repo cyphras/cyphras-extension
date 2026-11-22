@@ -17,6 +17,13 @@ const VENDORED: {
   text: () => string
 }[] = [
   {
+    files: ['src/app/src/lib/stellarIdenticon.ts'],
+    title:
+      'stellar-identicon-js 1.0.0 (ported), Apache-2.0, https://github.com/Lobstrco/stellar-identicon-js',
+    text: () =>
+      readFileSync(resolve(ROOT, 'src/app/src/lib/stellar-identicon.LICENSE.txt'), 'utf8'),
+  },
+  {
     files: ['src/app/src/assets/fonts/GeistPixel-Square.woff2'],
     title: 'Geist Pixel font, OFL-1.1, https://github.com/vercel/geist-font',
     text: () => readFileSync(resolve(ROOT, 'src/app/src/assets/fonts/GeistPixel-OFL.txt'), 'utf8'),
