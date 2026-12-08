@@ -55,7 +55,7 @@ test('a required memo stops Continue before anything is built', () => {
 
 test('a lookup that fails is bound to the built preview and shown in the review', () => {
   const cont = fn('handleContinue')
-  assert.match(cont, /memoUnchecked = memoStatus === 'unknown'/)
+  assert.match(cont, /const memoUnchecked = !built\.memo && memoStatus === 'unknown'/)
   assert.match(cont, /buildPreview\(payment, xlmPrice, amountUsd, memoUnchecked,/)
   assert.match(fn('buildPreview'), /memoUnchecked,\n\s+\}\)/)
   assert.match(fn('rebuildPreview'), /txPreview\.memoUnchecked,/)

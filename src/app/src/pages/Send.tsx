@@ -510,6 +510,8 @@ export default function Send() {
   const memoInputRef = useRef<HTMLInputElement>(null)
   // The destination as last set, so a recipient check that returns late can tell it is stale.
   const destinationRef = useRef(destination)
+  // The memo as last typed: Continue builds with the memo in the field when the build starts.
+  const memoRef = useRef({ memo, memoType })
   // Settings saved from the review rebuild the payment before it can be confirmed.
   const [previewing, setPreviewing] = useState(false)
   const [txHash, setTxHash] = useState('')
@@ -726,7 +728,7 @@ export default function Send() {
 
     setLoading(true)
 
-    let memoUnchecked = false
+    let memoStatus: 'required' | 'not-required' | 'unknown' | null = null
     if (!selectedAssetObj.isNative || !memo) {
       setChecking(true)
       const account = await loadAccount(activeNetwork.horizonUrl, destination)
@@ -743,7 +745,17 @@ export default function Send() {
         setError(`Destination has no trustline for ${selectedAssetObj.code}`)
         return
       }
-      const memoStatus = memo ? 'not-required' : memoStatusOf(account, destination)
+      memoStatus = memoStatusOf(account, destination)
+    }
+
+    const { prices } = await fetchPrices([{ code: 'XLM' }, selectedPriceAsset], activeNetwork.id)
+    const built = memoRef.current
+    if (!built.memo) {
+      // Cleared while Continue was running, after a check that was skipped for a typed memo.
+      if (memoStatus === null) {
+        setLoading(false)
+        return
+      }
       if (memoStatus === 'required') {
         setLoading(false)
         setMemoRequired(true)
@@ -751,10 +763,8 @@ export default function Send() {
         memoInputRef.current?.focus()
         return
       }
-      memoUnchecked = memoStatus === 'unknown'
     }
-
-    const { prices } = await fetchPrices([{ code: 'XLM' }, selectedPriceAsset], activeNetwork.id)
+    const memoUnchecked = !built.memo && memoStatus === 'unknown'
     const xlmPrice = prices['XLM'] ?? null
     const assetPrice = prices[priceKey(selectedPriceAsset)] ?? null
     const amountUsd = assetPrice !== null ? formatValue(amountNum * assetPrice) : null
@@ -763,8 +773,8 @@ export default function Send() {
       amount,
       assetCode: selectedAssetObj.code,
       assetIssuer: selectedAssetObj.issuer,
-      memo: memo || undefined,
-      memoType: memo ? memoType : undefined,
+      memo: built.memo || undefined,
+      memoType: built.memo ? built.memoType : undefined,
       fee: activeFeeStroops,
       timeout: txTimeout,
     }
@@ -855,6 +865,8 @@ export default function Send() {
   }
 
   const sheetOpen = step === 'confirm' || step === 'success'
+  // The sheets show the payment as built, which is what Confirm signs, not the form as it is now.
+  const reviewed = lastPreviewRef.current?.payment
   const shortDest = lastDestRef.current
     ? `${lastDestRef.current.slice(0, 4)}...${lastDestRef.current.slice(-4)}`
     : ''
@@ -891,9 +903,14 @@ export default function Send() {
   }
 
   // Reset for a repeat payment but keep the recipient so a follow-up send is one step.
+  function changeMemo(value: string) {
+    memoRef.current = { ...memoRef.current, memo: value }
+    setMemo(value)
+  }
+
   function handleSendAgain() {
     setAmount('')
-    setMemo('')
+    changeMemo('')
     setTxHash('')
     setTxPreview(null)
     setSendTxDetails(null)
@@ -1225,7 +1242,10 @@ export default function Send() {
                   {(['text', 'id'] as const).map((t) => (
                     <button
                       key={t}
-                      onClick={() => setMemoType(t)}
+                      onClick={() => {
+                        memoRef.current = { ...memoRef.current, memoType: t }
+                        setMemoType(t)
+                      }}
                       className={`cursor-pointer px-2.5 py-1 font-medium transition-colors ${memoType === t ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'}`}
                     >
                       {t === 'text' ? 'Text' : 'ID'}
@@ -1243,7 +1263,7 @@ export default function Send() {
                 placeholder={memoRequired ? 'Required for this account' : 'Optional'}
                 value={memo}
                 onChange={(e) => {
-                  setMemo(e.target.value)
+                  changeMemo(e.target.value)
                   if (error === MEMO_REQUIRED_ERROR) setError('')
                 }}
                 maxLength={memoType === 'text' ? 28 : undefined}
@@ -1308,8 +1328,8 @@ export default function Send() {
             <div className="flex-1 overflow-y-auto px-5 py-5 flex flex-col gap-4 [&>*]:shrink-0">
               <TxResultHero
                 state="success"
-                amountText={`-${amount}`}
-                code={selectedAssetObj.code}
+                amountText={`-${reviewed?.amount ?? ''}`}
+                code={reviewed?.assetCode ?? selectedAssetObj.code}
                 issuer={selectedAssetObj.issuer || undefined}
                 icon={selectedAssetObj.icon}
                 chainIcon={stellarChain.icon}
@@ -1329,9 +1349,9 @@ export default function Send() {
                       : '...'}
                   </span>
                 </DetailRow>
-                {memo && (
+                {reviewed?.memo && (
                   <DetailRow label="Memo">
-                    <span className="break-all">{memo}</span>
+                    <span className="break-all">{reviewed.memo}</span>
                   </DetailRow>
                 )}
                 <DetailRow label="Transaction">
@@ -1352,7 +1372,7 @@ export default function Send() {
                     })}
                   </DetailRow>
                 )}
-                {memo && <DetailRow label="Memo type">{memoType}</DetailRow>}
+                {reviewed?.memo && <DetailRow label="Memo type">{reviewed.memoType}</DetailRow>}
                 {sendTxDetails?.envelope_xdr && (
                   <DetailRow label="Envelope XDR">
                     <CopyValue value={sendTxDetails.envelope_xdr} />
@@ -1387,9 +1407,9 @@ export default function Send() {
                 />
                 <div className="min-w-0">
                   <p className="text-2xl font-bold tabular-nums text-foreground">
-                    {amount}{' '}
+                    {reviewed?.amount}{' '}
                     <span className="text-base font-medium text-muted-foreground">
-                      {selectedAssetObj.code}
+                      {reviewed?.assetCode}
                     </span>
                     <VerifiedMark
                       code={selectedAssetObj.code}
@@ -1411,15 +1431,15 @@ export default function Send() {
                 </DetailRow>
                 <DetailRow label="To">
                   <span className="inline-flex flex-col items-end">
-                    {ownLabelFor(destination) && (
-                      <span className="font-medium">{ownLabelFor(destination)}</span>
+                    {reviewed && ownLabelFor(reviewed.destination) && (
+                      <span className="font-medium">{ownLabelFor(reviewed.destination)}</span>
                     )}
-                    <AddressValue address={destination} />
+                    <AddressValue address={reviewed?.destination} />
                   </span>
                 </DetailRow>
-                {memo && (
+                {reviewed?.memo && (
                   <DetailRow label="Memo">
-                    <span className="break-all">{memo}</span>
+                    <span className="break-all">{reviewed.memo}</span>
                   </DetailRow>
                 )}
                 <DetailRow label="Network">
@@ -1449,7 +1469,7 @@ export default function Send() {
                   open={confirmXdrOpen}
                   onToggle={() => setConfirmXdrOpen((p) => !p)}
                 >
-                  {memo && <DetailRow label="Memo type">{memoType}</DetailRow>}
+                  {reviewed?.memo && <DetailRow label="Memo type">{reviewed.memoType}</DetailRow>}
                   <DetailRow label="Unsigned XDR">
                     <CopyValue value={lastPreviewRef.current.xdr} />
                   </DetailRow>
@@ -1486,7 +1506,7 @@ export default function Send() {
                   ? 'Updating...'
                   : loading
                     ? 'Sending...'
-                    : `Send ${amount} ${selectedAssetObj.code}`}
+                    : `Send ${reviewed?.amount ?? ''} ${reviewed?.assetCode ?? ''}`}
               </Button>
             </div>
           </>
