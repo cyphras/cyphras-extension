@@ -178,14 +178,15 @@ test('delegates: zero or two wallet nodes are refused', async () => {
   }
 })
 
-test('delegates: a W delegate next to the wallet node fails closed', async () => {
+test('delegates: a W delegate next to the wallet node is refused before approval', async () => {
   const entry = authEntry({
     type: 'addressWithDelegates',
     root: OTHER,
     delegates: [{ address: WALLET }, { address: MUXED[0].muxed }],
   })
   const plan = planAuthEntry(entry.toXDR('base64'), WALLET)
-  assert.equal(plan.signable, true)
+  assert.equal(plan.signable, false)
+  assert.equal(plan.reason, 'unsupportedSigner')
   assert.equal(plan.summary.delegates[1].address, MUXED[0].muxed)
   await assert.rejects(sign(entry))
 })

@@ -1,4 +1,10 @@
-import { Address, encodeMuxedAccountToAddress, xdr } from '@stellar/stellar-sdk'
+import {
+  Address,
+  Networks,
+  TransactionBuilder,
+  encodeMuxedAccountToAddress,
+  xdr,
+} from '@stellar/stellar-sdk'
 import { encodeMuxedContract } from './strkey'
 
 export type CredentialType = 'sourceAccount' | 'address' | 'addressV2' | 'addressWithDelegates'
@@ -183,6 +189,9 @@ function describeOperation(op: xdr.Operation): OperationSummary {
  */
 export function describeTransaction(base64: string): TxSummary {
   const envelope = decodeExact(base64, (bytes) => xdr.TransactionEnvelope.fromXDR(bytes))
+  // The signer signs through the SDK's transaction model, so whatever that model refuses (an asset
+  // code the network rejects, say) is refused here too. The passphrase only feeds the hash.
+  TransactionBuilder.fromXDR(envelope, Networks.PUBLIC)
   switch (envelope.switch().value) {
     case xdr.EnvelopeType.envelopeTypeTxV0().value: {
       const tx = envelope.v0().tx()
@@ -208,12 +217,14 @@ export function describeTransaction(base64: string): TxSummary {
 
 export type AuthEntryPlan =
   | { signable: true; summary: AuthSummary; slot: number }
-  | { signable: false; summary: AuthSummary; reason: 'covered' | 'noSlot' }
+  | { signable: false; summary: AuthSummary; reason: 'covered' | 'noSlot' | 'unsupportedSigner' }
 
 /**
  * Where the wallet's signature goes in an authorization entry: slot 0 is the root signer, slot n
  * the nth delegate as describeAuthEntry lists them. An entry with delegates is signable only when
- * exactly one of its nodes is the wallet's own account. Throws when the entry does not decode.
+ * exactly one of its nodes is the wallet's own account and the SDK can read every node's address,
+ * as signing one delegate reads them all (a W address it cannot). This is the check the signer runs
+ * first, so the page and the signer refuse the same entries. Throws when the entry does not decode.
  */
 export function planAuthEntry(entryXdr: string, wallet: string): AuthEntryPlan {
   const entry = decodeAuthEntry(entryXdr)
@@ -225,7 +236,11 @@ export function planAuthEntry(entryXdr: string, wallet: string): AuthEntryPlan {
   const slots = addressNodes(credentials)
     .map(({ node }, slot) => (node.address().toXDR().equals(own) ? slot : -1))
     .filter((slot) => slot >= 0)
-  return slots.length === 1
-    ? { signable: true, summary, slot: slots[0] }
-    : { signable: false, summary, reason: 'noSlot' }
+  if (slots.length !== 1) return { signable: false, summary, reason: 'noSlot' }
+  try {
+    for (const { node } of addressNodes(credentials)) Address.fromScAddress(node.address())
+  } catch {
+    return { signable: false, summary, reason: 'unsupportedSigner' }
+  }
+  return { signable: true, summary, slot: slots[0] }
 }

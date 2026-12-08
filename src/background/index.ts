@@ -1651,10 +1651,11 @@ async function handleExternalRequest(
           sendResponse({
             error: {
               code: 'INVALID_PARAMS',
-              message:
-                saePlan.reason === 'covered'
-                  ? 'Nothing to sign in this entry'
-                  : 'This entry has no single signature slot for this account',
+              message: {
+                covered: 'Nothing to sign in this entry',
+                noSlot: 'This entry has no single signature slot for this account',
+                unsupportedSigner: 'This entry has a signer address this wallet cannot sign with',
+              }[saePlan.reason],
             },
           })
           return

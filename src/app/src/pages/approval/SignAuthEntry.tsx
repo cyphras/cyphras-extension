@@ -19,11 +19,14 @@ type View =
   | { state: 'undecodable' }
   | { state: 'decoded'; summary: AuthSummary; plan: AuthEntryPlan | null }
 
+const NO_PLACE =
+  "This authorization does not have exactly one place for this wallet's signature, so it cannot be signed. Reject it and check with the site."
+
 const NOT_SIGNABLE = {
   covered:
     'This authorization is covered by the transaction itself and needs no separate signature. Reject it and check with the site.',
-  noSlot:
-    "This authorization does not have exactly one place for this wallet's signature, so it cannot be signed. Reject it and check with the site.",
+  noSlot: NO_PLACE,
+  unsupportedSigner: NO_PLACE,
 }
 
 export default function SignAuthEntry() {
