@@ -14,8 +14,8 @@ import {
 import { getCuratedEvmTokens } from './evmAssets'
 import type { ChainBalance, ChainActivity } from '@ext-types/index'
 import { EVM_PROXY_BASE } from '@constants/backend'
-import { signTransactionXdr, signMessageSep53 } from './signers/stellar'
-import { describeTransaction } from './signers/describe'
+import { signAuthEntryXdr, signTransactionXdr, signMessageSep53 } from './signers/stellar'
+import { describeTransaction, planAuthEntry, type AuthEntryPlan } from './signers/describe'
 import { deriveAccountAddresses } from './signers/addresses'
 import { bitcoinAddressFromPublicKey, deriveBitcoinKeyFromMnemonic } from './signers/bitcoin'
 import {
@@ -195,7 +195,6 @@ import {
   nativeToScVal,
   scValToNative,
   SorobanDataBuilder,
-  authorizeEntry,
   xdr,
   rpc as SorobanRpc,
   contract as StellarContract,
@@ -1670,6 +1669,27 @@ async function handleExternalRequest(
           sendResponse({ error: { code: 'INVALID_PARAMS', message: 'entryXdr is required' } })
           return
         }
+        let saePlan: AuthEntryPlan
+        try {
+          saePlan = planAuthEntry(entryXdr, saePubkey)
+        } catch {
+          sendResponse({
+            error: { code: 'INVALID_PARAMS', message: 'Authorization entry could not be decoded' },
+          })
+          return
+        }
+        if (!saePlan.signable) {
+          sendResponse({
+            error: {
+              code: 'INVALID_PARAMS',
+              message:
+                saePlan.reason === 'covered'
+                  ? 'Nothing to sign in this entry'
+                  : 'This entry has no single signature slot for this account',
+            },
+          })
+          return
+        }
 
         const activeNetwork = await getActiveNetwork()
         if (rejectForeignNetwork(payload, activeNetwork.passphrase, sendResponse)) return
@@ -1688,18 +1708,8 @@ async function handleExternalRequest(
         }
 
         try {
-          const keypair = Keypair.fromSecret(saeSecret)
-          const entry = xdr.SorobanAuthorizationEntry.fromXDR(entryXdr, 'base64')
-          // the entry's own expiration is passed back so the SDK signs it unchanged
-          const signed = await authorizeEntry(
-            entry,
-            keypair,
-            entry.credentials().address().signatureExpirationLedger(),
-            saePassphrase
-          )
-          sendResponse({
-            result: { signedAuthEntry: signed.toXDR('base64'), signerAddress: saePubkey },
-          })
+          const signedAuthEntry = await signAuthEntryXdr(entryXdr, saePassphrase, saeSecret)
+          sendResponse({ result: { signedAuthEntry, signerAddress: saePubkey } })
         } catch {
           sendResponse({
             error: {

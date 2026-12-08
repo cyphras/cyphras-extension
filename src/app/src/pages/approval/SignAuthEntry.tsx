@@ -1,17 +1,38 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useWallet } from '@/context/WalletContext'
 import { KeyRound, ChevronDown, ChevronUp, Copy, Check } from 'lucide-react'
+import {
+  decodeAuthEntry,
+  describeAuthEntry,
+  planAuthEntry,
+  type AuthEntryPlan,
+  type AuthSummary,
+} from '@bg/signers/describe'
 import { APPROVAL_PAYLOAD_STORAGE_KEY } from '@constants/external'
 import { ApprovalShell, ActionHeader, InfoCard, InfoRow, TrustNote, AddressChip } from './_shell'
+import { AddressValue, CredentialWords, NameValue, SignerRows, WarningBox } from './_auth'
 import { NetworkValue } from '@/components/TxDetailParts'
 import { useStellarChain } from '@/hooks/useStellarChain'
+
+type View =
+  | { state: 'loading' }
+  | { state: 'undecodable' }
+  | { state: 'decoded'; summary: AuthSummary; plan: AuthEntryPlan | null }
+
+const NOT_SIGNABLE = {
+  covered:
+    'This authorization is covered by the transaction itself and needs no separate signature. Reject it and check with the site.',
+  noSlot:
+    "This authorization does not have exactly one place for this wallet's signature, so it cannot be signed. Reject it and check with the site.",
+}
 
 export default function SignAuthEntry() {
   const { status } = useWallet()
   const stellarChain = useStellarChain()
   const [origin, setOrigin] = useState('')
   const [requestId, setRequestId] = useState('')
-  const [entryXdr, setEntryXdr] = useState('')
+  // null until the payload is read
+  const [entryXdr, setEntryXdr] = useState<string | null>(null)
   const [showXdr, setShowXdr] = useState(false)
   const [copied, setCopied] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -22,7 +43,10 @@ export default function SignAuthEntry() {
     setRequestId(id)
     setOrigin(params.get('origin') ?? '')
 
-    if (!id) return
+    if (!id) {
+      setEntryXdr('')
+      return
+    }
     chrome.storage.session?.get(APPROVAL_PAYLOAD_STORAGE_KEY).then((result) => {
       const store = (result?.[APPROVAL_PAYLOAD_STORAGE_KEY] ?? {}) as Record<
         string,
@@ -34,8 +58,19 @@ export default function SignAuthEntry() {
     })
   }, [])
 
+  const view = useMemo<View>(() => {
+    if (entryXdr === null) return { state: 'loading' }
+    try {
+      const summary = describeAuthEntry(decodeAuthEntry(entryXdr))
+      const plan = status.publicKey ? planAuthEntry(entryXdr, status.publicKey) : null
+      return { state: 'decoded', summary, plan }
+    } catch {
+      return { state: 'undecodable' }
+    }
+  }, [entryXdr, status.publicKey])
+
   function handleCopy() {
-    navigator.clipboard.writeText(entryXdr)
+    navigator.clipboard.writeText(entryXdr ?? '')
     setCopied(true)
     setTimeout(() => setCopied(false), 2000)
   }
@@ -47,6 +82,11 @@ export default function SignAuthEntry() {
     )
   }
 
+  const decoded = view.state === 'decoded' ? view : null
+  const plan = decoded?.plan ?? null
+  const summary = decoded?.summary
+  const self = status.publicKey ?? undefined
+
   return (
     <ApprovalShell
       origin={origin}
@@ -55,7 +95,7 @@ export default function SignAuthEntry() {
         label: 'Authorize',
         loadingLabel: 'Authorizing...',
         onClick: () => respond(true),
-        disabled: !status.publicKey,
+        disabled: !plan?.signable || loading,
       }}
       secondary={{ label: 'Reject', onClick: () => respond(false) }}
     >
@@ -64,6 +104,16 @@ export default function SignAuthEntry() {
         title="Authorize Contract"
         subtitle="This site wants you to authorize a Soroban contract call"
       />
+
+      {view.state === 'undecodable' && (
+        <WarningBox
+          title="This request cannot be read"
+          body="Cyphras could not decode this authorization, so it cannot be signed. Reject it and try again from the site."
+        />
+      )}
+      {plan && !plan.signable && (
+        <WarningBox title="Nothing here for this wallet to sign" body={NOT_SIGNABLE[plan.reason]} />
+      )}
 
       <InfoCard>
         {status.publicKey && (
@@ -77,6 +127,37 @@ export default function SignAuthEntry() {
           </span>
         </InfoRow>
       </InfoCard>
+
+      {summary && (
+        <InfoCard>
+          <InfoRow label="Authorization">
+            <CredentialWords type={summary.type} />
+          </InfoRow>
+          <SignerRows auth={summary} self={self} />
+          {summary.rootContract && (
+            <InfoRow label="Contract">
+              <AddressValue address={summary.rootContract} self={self} />
+            </InfoRow>
+          )}
+          {summary.rootFunction !== undefined && (
+            <InfoRow label="Function">
+              <NameValue name={summary.rootFunction} />
+            </InfoRow>
+          )}
+          {summary.expiration !== undefined && (
+            <InfoRow label="Valid until ledger">
+              <span className="text-sm font-medium text-foreground">{summary.expiration}</span>
+            </InfoRow>
+          )}
+          {plan?.signable && summary.type === 'addressWithDelegates' && (
+            <InfoRow label="Your signature goes on">
+              <span className="text-sm font-medium text-foreground">
+                {plan.slot === 0 ? 'Signer' : `Delegate ${plan.slot}`}
+              </span>
+            </InfoRow>
+          )}
+        </InfoCard>
+      )}
 
       {entryXdr && (
         <div className="rounded-xl bg-card overflow-hidden">

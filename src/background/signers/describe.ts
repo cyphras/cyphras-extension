@@ -99,8 +99,8 @@ export function addressNodes(
   }
 }
 
-/** The root address credentials of an entry, or null for one signed by the transaction itself. */
-export function rootCredentials(
+// Null for an entry the transaction's own signature covers.
+function rootCredentials(
   credentials: xdr.SorobanCredentials
 ): xdr.SorobanAddressCredentials | null {
   const root = addressNodes(credentials)[0]
@@ -204,4 +204,28 @@ export function describeTransaction(base64: string): TxSummary {
     default:
       throw new Error('Not a transaction envelope')
   }
+}
+
+export type AuthEntryPlan =
+  | { signable: true; summary: AuthSummary; slot: number }
+  | { signable: false; summary: AuthSummary; reason: 'covered' | 'noSlot' }
+
+/**
+ * Where the wallet's signature goes in an authorization entry: slot 0 is the root signer, slot n
+ * the nth delegate as describeAuthEntry lists them. An entry with delegates is signable only when
+ * exactly one of its nodes is the wallet's own account. Throws when the entry does not decode.
+ */
+export function planAuthEntry(entryXdr: string, wallet: string): AuthEntryPlan {
+  const entry = decodeAuthEntry(entryXdr)
+  const summary = describeAuthEntry(entry)
+  const credentials = entry.credentials()
+  if (summary.type === 'sourceAccount') return { signable: false, summary, reason: 'covered' }
+  if (summary.type !== 'addressWithDelegates') return { signable: true, summary, slot: 0 }
+  const own = new Address(wallet).toScAddress().toXDR()
+  const slots = addressNodes(credentials)
+    .map(({ node }, slot) => (node.address().toXDR().equals(own) ? slot : -1))
+    .filter((slot) => slot >= 0)
+  return slots.length === 1
+    ? { signable: true, summary, slot: slots[0] }
+    : { signable: false, summary, reason: 'noSlot' }
 }
