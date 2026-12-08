@@ -1657,6 +1657,7 @@ async function handleExternalRequest(
               code: 'INVALID_PARAMS',
               message: {
                 covered: 'Nothing to sign in this entry',
+                notOwnAccount: "This entry is not for this wallet's account",
                 noSlot: 'This entry has no single signature slot for this account',
                 unsupportedSigner: 'This entry has a signer address this wallet cannot sign with',
                 foreignSignature:

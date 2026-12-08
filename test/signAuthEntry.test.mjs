@@ -92,14 +92,6 @@ test('ADDRESS_V2 signs the address-bound preimage, never the V1 one', async () =
   )
 })
 
-test('ADDRESS_V2 for another root is signed on the root, as for smart accounts', async () => {
-  const entry = authEntry({ type: 'addressV2', root: OTHER })
-  const root = (await sign(entry)).credentials().addressV2()
-  assert.ok(
-    verify(withAddressPayload(entry, entry.credentials().addressV2(), 123456), signatureOf(root))
-  )
-})
-
 // Signs a delegates entry and checks that only node `slot` changed and that it verifies.
 async function signsOnly(entry, slot) {
   const signed = await sign(entry)
@@ -137,52 +129,32 @@ test('delegates: the wallet as root is signed on the root only', async () => {
   assert.equal(plan.slot, 0)
 })
 
-test('delegates: the wallet as one delegate is signed on that delegate only', async () => {
-  const plan = await signsOnly(
-    authEntry({
-      type: 'addressWithDelegates',
-      root: OTHER,
-      delegates: [{ address: THIRD }, { address: WALLET }],
-    }),
-    2
-  )
-  assert.equal(plan.slot, 2)
-})
-
-test('delegates: a nested wallet delegate is signed on that node only', async () => {
-  await signsOnly(
-    authEntry({
-      type: 'addressWithDelegates',
-      root: OTHER,
-      delegates: [{ address: THIRD, nested: [{ address: WALLET }] }],
-    }),
-    2
-  )
-})
-
-test('delegates: zero or two wallet nodes are refused', async () => {
-  const none = authEntry({
-    type: 'addressWithDelegates',
-    root: OTHER,
-    delegates: [{ address: THIRD }],
-  })
-  const two = authEntry({
-    type: 'addressWithDelegates',
-    delegates: [{ address: OTHER, nested: [{ address: WALLET }] }],
-  })
-  for (const entry of [none, two]) {
+test('delegates: a root that is not the wallet, or the wallet twice, is refused', async () => {
+  const cases = [
+    [
+      authEntry({ type: 'addressWithDelegates', root: OTHER, delegates: [{ address: THIRD }] }),
+      'notOwnAccount',
+    ],
+    [
+      authEntry({
+        type: 'addressWithDelegates',
+        delegates: [{ address: OTHER, nested: [{ address: WALLET }] }],
+      }),
+      'noSlot',
+    ],
+  ]
+  for (const [entry, reason] of cases) {
     const plan = planAuthEntry(entry.toXDR('base64'), WALLET)
     assert.equal(plan.signable, false)
-    assert.equal(plan.reason, 'noSlot')
+    assert.equal(plan.reason, reason)
     await assert.rejects(sign(entry))
   }
 })
 
-test('delegates: a W delegate next to the wallet node is refused before approval', async () => {
+test('delegates: a W delegate under the wallet root is refused before approval', async () => {
   const entry = authEntry({
     type: 'addressWithDelegates',
-    root: OTHER,
-    delegates: [{ address: WALLET }, { address: MUXED[0].muxed }],
+    delegates: [{ address: OTHER }, { address: MUXED[0].muxed }],
   })
   const plan = planAuthEntry(entry.toXDR('base64'), WALLET)
   assert.equal(plan.signable, false)

@@ -36,6 +36,7 @@ const NO_PLACE =
 const NOT_SIGNABLE = {
   covered:
     'This authorization is covered by the transaction itself and needs no separate signature. Reject it and check with the site.',
+  notOwnAccount: NO_PLACE,
   noSlot: NO_PLACE,
   unsupportedSigner: NO_PLACE,
   foreignSignature: NO_PLACE,

@@ -379,7 +379,7 @@ export type AuthEntryPlan =
   | {
       signable: false
       summary: AuthSummary
-      reason: 'covered' | 'noSlot' | 'unsupportedSigner' | 'foreignSignature'
+      reason: 'covered' | 'notOwnAccount' | 'noSlot' | 'unsupportedSigner' | 'foreignSignature'
     }
 
 // The signature a node already carries: none, the ed25519 signature bytes of this wallet in the
@@ -410,9 +410,9 @@ function existingSignature(signature: xdr.ScVal, wallet: string): 'none' | Buffe
 }
 
 /**
- * Where the wallet's signature goes in an authorization entry: slot 0 is the root signer, slot n
- * the nth delegate as describeAuthEntry lists them. An entry with delegates is signable only when
- * exactly one of its nodes is the wallet's own account and the SDK can read every node's address,
+ * Where the wallet's signature goes in an authorization entry: always slot 0, the root signer,
+ * which must be the wallet's own account. An entry with delegates is signable only when no other
+ * node is the wallet's account too and the SDK can read every node's address,
  * as signing one delegate reads them all (a W address it cannot). A slot that already holds this
  * wallet's valid signature for this network is signable as is (alreadySigned); any other signature
  * there is refused. This is the check the signer runs first, so the page and the signer refuse the
@@ -429,20 +429,23 @@ export function planAuthEntry(
   const credentials = entry.credentials()
   if (summary.type === 'sourceAccount') return { signable: false, summary, reason: 'covered' }
   const nodes = addressNodes(credentials)
-  let slot = 0
+  const own = new Address(wallet).toScAddress().toXDR()
+  // A V1 signature does not bind its address, so one given for another address would also
+  // authorize this wallet's own; every credential type is held to the wallet's own account.
+  if (!nodes[0].node.address().toXDR().equals(own)) {
+    return { signable: false, summary, reason: 'notOwnAccount' }
+  }
   if (summary.type === 'addressWithDelegates') {
-    const own = new Address(wallet).toScAddress().toXDR()
-    const slots = nodes
-      .map(({ node }, i) => (node.address().toXDR().equals(own) ? i : -1))
-      .filter((i) => i >= 0)
-    if (slots.length !== 1) return { signable: false, summary, reason: 'noSlot' }
+    if (nodes.slice(1).some(({ node }) => node.address().toXDR().equals(own))) {
+      return { signable: false, summary, reason: 'noSlot' }
+    }
     try {
       for (const { node } of nodes) Address.fromScAddress(node.address())
     } catch {
       return { signable: false, summary, reason: 'unsupportedSigner' }
     }
-    slot = slots[0]
   }
+  const slot = 0
   const existing = existingSignature(nodes[slot].node.signature(), wallet)
   if (existing === 'none') return { signable: true, summary, slot, alreadySigned: false }
   if (existing === 'other') return { signable: false, summary, reason: 'foreignSignature' }
