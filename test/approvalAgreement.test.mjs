@@ -120,3 +120,25 @@ for (const [name, build] of Object.entries(ENVELOPES)) {
     )
   })
 }
+
+// A site that sends back an entry the wallet already signed, with the same expiration, gets the
+// same deterministic signature again.
+for (const type of ['address', 'addressV2', 'addressWithDelegates']) {
+  test(`auth entry: page and signer agree on an entry this wallet already signed (${type})`, async () => {
+    const spec = { type, delegates: type === 'addressWithDelegates' ? [{ address: OTHER }] : [] }
+    const entryXdr = await signAuthEntryXdr(
+      authEntry(spec).toXDR('base64'),
+      Networks.TESTNET,
+      SECRET
+    )
+    const plan = planAuthEntry(entryXdr, WALLET)
+    const signed = await signs(() => signAuthEntryXdr(entryXdr, Networks.TESTNET, SECRET))
+    assert.equal(
+      plan.signable,
+      signed,
+      plan.signable
+        ? 'Authorize is enabled, but the signer refuses after approval'
+        : 'refused before approval, but the signer would sign'
+    )
+  })
+}
