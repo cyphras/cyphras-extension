@@ -13,10 +13,11 @@ export function CredentialWords({ type }: { type: CredentialType }) {
   return <span className="text-sm font-medium text-foreground">{CREDENTIAL_WORDS[type]}</span>
 }
 
+// Only the wallet's own key is shortened: a shortened address of anyone else could be a look-alike.
 export function AddressValue({ address, self }: { address: string; self?: string }) {
   return (
     <>
-      <AddressChip publicKey={address} full={address.startsWith('W')} />
+      <AddressChip publicKey={address} full={address !== self} />
       {address === self && <span className="text-xs text-muted-foreground">(you)</span>}
     </>
   )
@@ -79,19 +80,17 @@ function Amount({ amount, xlm }: { amount: string; xlm: boolean }) {
   )
 }
 
+/** A hash or id shortened to 4...4, with the full hex in its title and label. */
+export function HexValue({ hex }: { hex: string }) {
+  return (
+    <span title={hex} aria-label={hex} className="text-sm font-mono font-medium text-foreground">
+      {`${hex.slice(0, 4)}...${hex.slice(-4)}`}
+    </span>
+  )
+}
+
 function CodeValue({ call }: { call: Extract<CallNode, { kind: 'create' }> }) {
-  if ('wasmHash' in call.code) {
-    const hash = call.code.wasmHash
-    return (
-      <span
-        title={hash}
-        aria-label={hash}
-        className="text-sm font-mono font-medium text-foreground"
-      >
-        {`${hash.slice(0, 4)}...${hash.slice(-4)}`}
-      </span>
-    )
-  }
+  if ('wasmHash' in call.code) return <HexValue hex={call.code.wasmHash} />
   return <span className={TEXT}>Stellar asset contract</span>
 }
 

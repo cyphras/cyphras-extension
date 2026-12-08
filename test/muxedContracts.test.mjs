@@ -70,7 +70,7 @@ test('Soroscan links a W address as a contract', () => {
 
 test('approval pages show W in full, without the identicon', () => {
   const auth = source('../src/app/src/pages/approval/_auth.tsx')
-  assert.match(auth, /full=\{address\.startsWith\('W'\)\}/)
+  assert.match(auth, /full=\{address !== self\}/)
   const shell = source('../src/app/src/pages/approval/_shell.tsx')
   const fullBranch = shell.slice(shell.indexOf('if (full) {'), shell.indexOf('const short'))
   assert.ok(fullBranch.includes('{publicKey}'))

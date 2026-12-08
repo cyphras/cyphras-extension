@@ -80,10 +80,10 @@ test('real mainnet: a nested transfer is listed with its token rows', () => {
   assert.equal(auth.subCalls[0].call.token.name, 'transfer')
   assert.equal(auth.moreCalls, 0)
   const [first, fn, from, to, amount] = rows(auth, 'none')
-  assert.equal(first, `Sub-call 1 ${short(auth.subCalls[0].call.contract)}`)
+  assert.equal(first, `Sub-call 1 ${auth.subCalls[0].call.contract}`)
   assert.equal(fn, 'Function transfer')
-  assert.equal(from, `From ${short(auth.subCalls[0].call.token.from)}`)
-  assert.equal(to, `To ${short(auth.subCalls[0].call.token.to)}`)
+  assert.equal(from, `From ${auth.subCalls[0].call.token.from}`)
+  assert.equal(to, `To ${auth.subCalls[0].call.token.to}`)
   assert.equal(amount, `Amount ${auth.subCalls[0].call.token.amount} base units`)
 })
 
@@ -100,10 +100,10 @@ test('constructed: a nested native transfer shows From, To and the XLM amount', 
     invocation(NATIVE, 'transfer', [address(WALLET), address(OTHER), i128(125_000_000n)]),
   ])
   assert.deepEqual(rows(summary), [
-    `Sub-call 1 ${short(NATIVE)}`,
+    `Sub-call 1 ${NATIVE}`,
     'Function transfer',
     `From ${short(WALLET)} (you)`,
-    `To ${short(OTHER)}`,
+    `To ${OTHER}`,
     'Amount 12.5000000 XLM',
   ])
 })
@@ -123,10 +123,10 @@ test('constructed: other tokens show base units, negatives keep their sign, W in
   const shown = rows(summary)
   assert.ok(shown.includes(`To ${W}`))
   assert.ok(shown.includes('Amount -5 base units'))
-  assert.ok(shown.includes(`Spender ${short(OTHER)}`))
+  assert.ok(shown.includes(`Spender ${OTHER}`))
   assert.ok(shown.includes('Allowance until ledger 99'))
   assert.ok(shown.includes('Amount 3 base units'))
-  assert.ok(shown.includes('Sub-call 3 ' + short(TOKEN)))
+  assert.ok(shown.includes(`Sub-call 3 ${TOKEN}`))
 })
 
 test('constructed: a token name with another argument shape reads as Could not be read', () => {
@@ -200,7 +200,7 @@ test('constructed: calls below depth 4 are counted, singular', () => {
   assert.equal(summary.moreCalls, 1)
   const shown = rows(summary)
   assert.equal(shown.at(-1), 'More calls 1 more call is not listed. See the XDR below.')
-  assert.ok(shown.includes(`Sub-call 1.1.1.1 ${short(TOKEN)}`))
+  assert.ok(shown.includes(`Sub-call 1.1.1.1 ${TOKEN}`))
 })
 
 test('constructed: calls after the 16th are counted with their descendants, plural', () => {
