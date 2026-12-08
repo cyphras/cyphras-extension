@@ -266,8 +266,8 @@ export function PreferencesProvider({ children }: { children: React.ReactNode })
   function getExplorerAccountUrl(address: string, networkId: string): string {
     const isMainnet = networkId === 'mainnet'
     if (explorer === 'soroscan') {
-      // Soroscan keeps contracts (C...) on their own page.
-      const kind = address.startsWith('C') ? 'contract' : 'account'
+      // Soroscan keeps contracts (C...) and muxed contracts (W...) on their own page.
+      const kind = /^[CW]/.test(address) ? 'contract' : 'account'
       return `${soroscanBase(networkId)}/${kind}/${address}`
     }
     if (explorer === 'stellarchain') {
