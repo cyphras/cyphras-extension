@@ -15,6 +15,7 @@ export interface MemoVerdict {
 }
 
 const ACCOUNT_REQUIRES_MEMO = 'MQ=='
+const HORIZON_NOT_FOUND = 'https://stellar.org/horizon-errors/not_found'
 const ACCOUNT_RE = /^G[A-Z2-7]{55}$/
 const STATUSES: readonly string[] = ['required', 'not-required', 'unknown']
 const TIMEOUT_MS = 4000
@@ -51,9 +52,16 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-/** Whether `account` asks for a memo, from its Horizon record. A missing account asks for none. */
+/**
+ * Whether `account` asks for a memo, from its Horizon record. An account Horizon reports as not
+ * found asks for none; a 404 in any other form is unknown.
+ */
 export function memoStatusOf(res: AccountResponse, account: string): MemoStatus {
-  if (res.status === 404) return 'not-required'
+  if (res.status === 404) {
+    const horizonNotFound =
+      isRecord(res.body) && res.body.type === HORIZON_NOT_FOUND && res.body.status === 404
+    return horizonNotFound ? 'not-required' : 'unknown'
+  }
   if (res.status !== 200 || !isRecord(res.body) || res.body.account_id !== account) return 'unknown'
   const data = res.body.data
   return isRecord(data) && data['config.memo_required'] === ACCOUNT_REQUIRES_MEMO
@@ -80,8 +88,19 @@ async function getAccount(
   }
 }
 
+/** `<base>/accounts/<account>`, keeping the base path and query; null when the base is no URL. */
+export function accountUrl(horizonUrl: string, account: string): string | null {
+  try {
+    const url = new URL(horizonUrl)
+    url.pathname = `${url.pathname.replace(/\/+$/, '')}/accounts/${account}`
+    return url.href
+  } catch {
+    return null
+  }
+}
+
 /**
- * One GET of `{horizonUrl}/accounts/{account}`, asked once more after a network error, a timeout,
+ * One GET of `<horizonUrl>/accounts/<account>`, asked once more after a network error, a timeout,
  * a 5xx or a 429. Never throws: a request that got no answer has status 0.
  */
 export async function loadAccount(
@@ -89,7 +108,8 @@ export async function loadAccount(
   account: string,
   fetchFn: typeof fetch = fetch
 ): Promise<AccountResponse> {
-  const url = `${horizonUrl}/accounts/${account}`
+  const url = accountUrl(horizonUrl, account)
+  if (url === null) return { status: 0 }
   const first = await getAccount(url, fetchFn)
   if (first.status !== 0 && first.status !== 429 && first.status < 500) {
     return { status: first.status, body: first.body }

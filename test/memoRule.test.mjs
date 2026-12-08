@@ -20,7 +20,7 @@ import { stubChromeStorage } from './support/chrome.mjs'
 import { OTHER, WALLET } from './support/auth.mjs'
 
 resolveSources()
-const { loadAccount, memoDestinations, memoStatusOf, memoVerdict, parseMemoStatuses } =
+const { accountUrl, loadAccount, memoDestinations, memoStatusOf, memoVerdict, parseMemoStatuses } =
   await import('../src/background/signers/memo.ts')
 const { lookupMemoStatuses } = await import('../src/background/memoLookup.ts')
 
@@ -333,4 +333,58 @@ test('a stored lookup result that is malformed counts as no result', () => {
     assert.deepEqual(parsed, {}, String(forged))
     assert.deepEqual(memoVerdict([PLAIN], parsed), { required: [], unknown: [PLAIN] })
   }
+})
+
+test('only Horizon not_found for the account counts as no account; any other 404 is unknown', async () => {
+  const horizon404 = JSON.parse(byName.notFound.body)
+  assert.equal(memoStatusOf({ status: 404, body: horizon404 }, MISSING), 'not-required')
+  const other404 = [
+    undefined,
+    '<html><body>Not Found</body></html>',
+    { error: 'not found' },
+    { ...horizon404, type: 'https://stellar.org/horizon-errors/bad_request' },
+    { ...horizon404, status: 400 },
+    [horizon404],
+  ]
+  for (const body of other404) {
+    assert.equal(memoStatusOf({ status: 404, body }, MISSING), 'unknown', JSON.stringify(body))
+  }
+  // A base URL that is not Horizon: the proxy answers every path with an HTML or JSON 404.
+  for (const [type, body] of [
+    ['text/html', '<!doctype html><title>404</title>'],
+    ['application/json', '{"message":"Route not found"}'],
+  ]) {
+    const fetchFn = async () =>
+      new Response(body, { status: 404, headers: { 'Content-Type': type } })
+    const res = await loadAccount('https://rpc.example/soroban', MISSING, fetchFn)
+    assert.equal(memoStatusOf(res, MISSING), 'unknown', type)
+    const statuses = await lookupMemoStatuses(
+      { horizonUrl: 'https://rpc.example/soroban', passphrase: Networks.PUBLIC },
+      [MISSING],
+      fetchFn
+    )
+    assert.deepEqual(memoVerdict([MISSING], statuses), { required: [], unknown: [MISSING] })
+  }
+})
+
+test('the account URL is the base path plus /accounts/<G>, whatever slashes the base has', async () => {
+  for (const [base, url] of [
+    ['https://horizon.example', `https://horizon.example/accounts/${PLAIN}`],
+    ['https://horizon.example/', `https://horizon.example/accounts/${PLAIN}`],
+    ['https://p.example/horizon//', `https://p.example/horizon/accounts/${PLAIN}`],
+    ['https://p.example/horizon?key=k', `https://p.example/horizon/accounts/${PLAIN}?key=k`],
+  ]) {
+    assert.equal(accountUrl(base, PLAIN), url, base)
+    const asked = []
+    await loadAccount(base, PLAIN, async (u) => {
+      asked.push(u)
+      return new Response(byName.noDataEntry.body, { status: 200 })
+    })
+    assert.deepEqual(asked, [url], base)
+  }
+  assert.equal(accountUrl('not a url', PLAIN), null)
+  const res = await loadAccount('not a url', PLAIN, async () => {
+    throw new Error('no request expected')
+  })
+  assert.equal(memoStatusOf(res, PLAIN), 'unknown')
 })
