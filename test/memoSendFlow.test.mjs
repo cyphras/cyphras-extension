@@ -37,7 +37,10 @@ export const useNavigate = () => () => {}`,
   '@/context/PreferencesContext': `export const usePreferences = () => ({ getExplorerTxUrl: () => '', formatValue: (n) => String(n) })`,
   '@/hooks/useBalances': `export const useBalances = () => ({ balances: globalThis.__sendHarness.balances, refresh() {} })`,
   '@/hooks/useStellarChain': `export const useStellarChain = () => ({ name: 'Stellar', icon: '' })`,
-  '@/lib/api': `export const fetchPrices = async () => ({ prices: {} })
+  '@/lib/api': `export const fetchPrices = async () => {
+  await globalThis.__sendHarness.pricesGate?.()
+  return { prices: {} }
+}
 export const priceKey = (a) => a.code`,
 }
 
@@ -450,3 +453,150 @@ test('a memo typed while the recipient is checked is shown in the review only if
   const review = page.text()
   if (review.includes('104857')) assert.equal(signedMemo, '104857')
 })
+
+// Holds the price fetch that runs after the recipient check, until the returned release is called.
+function holdPrices(page) {
+  let release
+  const held = new Promise((resolve) => {
+    release = resolve
+  })
+  page.pricesGate = () => held
+  return () => {
+    page.pricesGate = undefined
+    release()
+  }
+}
+
+const tick = () => new Promise((resolve) => setImmediate(resolve))
+
+test('a memo typed during the check and cleared before the build still blocks for a required account', async () => {
+  const page = await formFor(REQUIRED)
+  const release = holdPrices(page)
+  page.typeMemo('555')
+  page.typeMemo('')
+  const pressed = page.continueButton().props.onClick()
+  await tick()
+  release()
+  await pressed
+  assert.deepEqual(page.built(), [])
+  assert.equal(errorText(page), MEMO_REQUIRED_ERROR)
+})
+
+test('a required account: memo typed during the price fetch, then cleared, builds nothing', async () => {
+  const page = await formFor(REQUIRED)
+  const release = holdPrices(page)
+  const pressed = page.continueButton().props.onClick()
+  await tick()
+  await tick()
+  page.typeMemo('777')
+  page.typeMemo('')
+  release()
+  await pressed
+  await tick()
+  assert.deepEqual(page.built(), [])
+})
+
+test('memo type switched while the payment is prepared: the review and the payment agree', async () => {
+  const page = await formFor(PLAIN, { memo: '123' })
+  const release = holdPrices(page)
+  const pressed = page.continueButton().props.onClick()
+  await tick()
+  page.one((n) => n.type === 'button' && n.props.children === 'ID', 'ID toggle').props.onClick()
+  release()
+  await pressed
+  await tick()
+  const [build] = page.built()
+  assert.equal(build.payment.memo, '123')
+  assert.equal(build.payment.memoType, 'id')
+  const typeRows = page.find((n) => n.props.label === 'Memo type').map((n) => n.props.children)
+  assert.ok(
+    typeRows.every((t) => t === 'id'),
+    typeRows.join()
+  )
+})
+
+test('back from the review, a new memo and Continue: the second build and review carry it', async () => {
+  const page = await formFor(PLAIN, { memo: 'first' })
+  await page.pressContinue()
+  page.typeMemo('second')
+  assert.ok(page.text().includes('first'))
+  await page.pressContinue()
+  assert.deepEqual(
+    page.built().map((b) => b.payment.memo),
+    ['first', 'second']
+  )
+  const memoRows = page.find((n) => n.props.label === 'Memo').map((n) => n.props.children)
+  assert.ok(memoRows.length > 0)
+  assert.ok(!page.text().includes('first'))
+})
+
+test('the recipient changed during the price fetch: the review names the account paid', async () => {
+  const page = await formFor(PLAIN, { memo: 'x' })
+  const release = holdPrices(page)
+  const pressed = page.continueButton().props.onClick()
+  await tick()
+  page.changeRecipient(MISSING)
+  release()
+  await pressed
+  await tick()
+  const [build] = page.built()
+  const to = page.find((n) => n.props.label === 'To')
+  const shown = []
+  const walk = (node) => {
+    if (Array.isArray(node)) return node.forEach(walk)
+    if (!node || typeof node !== 'object' || !node.props) return
+    if (typeof node.props.address === 'string') shown.push(node.props.address)
+    for (const v of Object.values(node.props)) walk(v)
+  }
+  walk(to)
+  assert.ok(shown.length > 0)
+  assert.ok(
+    shown.every((a) => a === build.payment.destination),
+    shown.join()
+  )
+})
+
+test(
+  'the asset switched during the price fetch: the review mark is for the asset paid',
+  { todo: 'the review icon and mark still read the selected asset' },
+  async () => {
+    const FAKE_ISSUER = Keypair.fromRawEd25519Seed(Buffer.alloc(32, 0x22)).publicKey()
+    const page = await openSend()
+    page.balances.push(balance('USDC', FAKE_ISSUER, false))
+    page.pickStellarRecipient(PLAIN)
+    page
+      .one(
+        (n) => n.props.value === '' && typeof n.props.onChange === 'function' && n.type?.name,
+        'amount'
+      )
+      .props.onChange('1')
+    page.typeMemo('m')
+    page.selectAsset(`USDC:${FAKE_ISSUER}`)
+    const body = JSON.parse(byName.noDataEntry.body)
+    body.balances.push({
+      asset_type: 'credit_alphanum4',
+      asset_code: 'USDC',
+      asset_issuer: FAKE_ISSUER,
+      balance: '0',
+    })
+    answers[PLAIN] = () => new Response(JSON.stringify(body), { status: 200 })
+    const release = holdPrices(page)
+    const pressed = page.continueButton().props.onClick()
+    await tick()
+    await tick()
+    const i = page.hooks.indexOf(`USDC:${FAKE_ISSUER}`)
+    page.hooks[i] = `USDC:${USDC_ISSUER}`
+    release()
+    await pressed
+    await tick()
+    const [build] = page.built()
+    assert.equal(build.payment.assetIssuer, FAKE_ISSUER)
+    const marks = page.find((n) => n.type?.name === 'VerifiedMark' && n.props.code === 'USDC')
+    const reviewMarks = marks.filter((n) => n.props.issuer !== undefined)
+    assert.ok(reviewMarks.length > 0)
+    assert.ok(
+      reviewMarks.every((n) => n.props.issuer === build.payment.assetIssuer),
+      reviewMarks.map((n) => n.props.issuer).join()
+    )
+  }
+)

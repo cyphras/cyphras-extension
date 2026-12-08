@@ -68,3 +68,24 @@ test('a destination the budget does not reach is unknown, never not required', a
   assert.ok(!verdict.required.includes(REQUIRED))
   assert.ok(Object.values(statuses).every((s) => s !== 'required'))
 })
+
+test('a lookup that starts before a found requirement is stored asks Horizon itself', async () => {
+  let storeWrites = 0
+  const set = session.set.bind(session)
+  session.set = async (items) => {
+    storeWrites++
+    await sleep(30)
+    return set(items)
+  }
+  const first = lookupMemoStatuses(MAINNET, [REQUIRED], async (url) =>
+    requiredRecord(accountOf(url))
+  )
+  await sleep(5)
+  const flooded = async () => new Response('{}', { status: 429, headers: { 'Retry-After': '0' } })
+  const second = await lookupMemoStatuses(MAINNET, [REQUIRED], flooded)
+  assert.deepEqual(await first, { [REQUIRED]: 'required' })
+  assert.deepEqual(memoVerdict([REQUIRED], second), { required: [], unknown: [REQUIRED] })
+  const third = await lookupMemoStatuses(MAINNET, [REQUIRED], flooded)
+  assert.deepEqual(third, { [REQUIRED]: 'required' })
+  assert.ok(storeWrites >= 1)
+})
