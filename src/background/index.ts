@@ -3267,6 +3267,7 @@ async function handleService(message: ServicePayload, sendResponse: (r: ServiceR
         publicKey: pubkey ?? undefined,
         failedAttempts,
         lockedUntil,
+        version: chrome.runtime.getManifest().version,
       })
       break
     }

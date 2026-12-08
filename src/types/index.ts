@@ -407,6 +407,8 @@ export interface ServiceResponse {
   isLegacy?: boolean
   failedAttempts?: number
   lockedUntil?: number
+  // GET_WALLET_STATUS: the running worker's manifest version, which pages compare with their own.
+  version?: string
   networks?: NetworkConfig[]
   activeNetwork?: NetworkConfig
   txHash?: string
