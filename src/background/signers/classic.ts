@@ -73,7 +73,13 @@ function signerKey(signer: Record<string, unknown>): string {
   throw new Unrenderable('Unknown signer key')
 }
 
-const codeOf = (asset: Asset) => (asset.isNative() ? 'XLM' : asset.getCode())
+const isIssuedXlm = (asset: Asset) => !asset.isNative() && asset.getCode().toUpperCase() === 'XLM'
+
+// An issued asset coded XLM carries its issuer in its name, so it never reads as native XLM.
+function codeOf(asset: Asset): string {
+  if (asset.isNative()) return 'XLM'
+  return isIssuedXlm(asset) ? `${asset.getCode()} issued by ${asset.getIssuer()}` : asset.getCode()
+}
 
 // Rows for one card: the issuer of each credit asset follows the first row that names it.
 class Rows {
@@ -97,10 +103,14 @@ class Rows {
     this.text(label, amount === undefined ? code : `${amount} ${code}`)
     if (asset.isNative()) return
     const issuer = asset.getIssuer() as string
-    const key = `${code}:${issuer}`
+    const key = `${asset.getCode()}:${issuer}`
     if (this.issuers.has(key)) return
     this.issuers.add(key)
-    this.address(`${code} issuer`, issuer)
+    if (isIssuedXlm(asset)) {
+      this.text('Warning', `This is not native XLM. It is a token issued by ${issuer}.`)
+    } else {
+      this.address(`${code} issuer`, issuer)
+    }
   }
 }
 

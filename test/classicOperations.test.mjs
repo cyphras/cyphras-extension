@@ -571,3 +571,59 @@ test('contract function names outside the symbol alphabet make the request undec
   ])
   assert.equal(describeTransaction(ok).operations[0].invoke.function, 'transfer_from')
 })
+
+// constructed: an asset issued by another account under the code XLM, in any case
+test('an issued asset coded XLM never reads as native XLM', () => {
+  const fake = new Asset('XLM', OTHER)
+  const lower = new Asset('xlm', THIRD)
+  const warning = (issuer) => [
+    'Warning',
+    `This is not native XLM. It is a token issued by ${issuer}.`,
+  ]
+
+  const pay = card(tx([Operation.payment({ destination: THIRD, asset: fake, amount: '5' })]))
+  assert.deepEqual(rows(pay), [
+    ['To', THIRD],
+    ['Amount', `5.0000000 XLM issued by ${OTHER}`],
+    warning(OTHER),
+  ])
+
+  const swap = card(
+    tx([
+      Operation.pathPaymentStrictSend({
+        sendAsset: USDC,
+        sendAmount: '1000',
+        destination: WALLET,
+        destAsset: lower,
+        destMin: '9000',
+        path: [fake],
+      }),
+    ])
+  )
+  assert.deepEqual(rows(swap), [
+    ['To', WALLET],
+    ['Send exactly', '1000.0000000 USDC'],
+    ['USDC issuer', THIRD],
+    // the SDK reads the code xlm as XLM, both when building and when decoding
+    ['Receive at least', `9000.0000000 XLM issued by ${THIRD}`],
+    warning(THIRD),
+    ['Via', `XLM issued by ${OTHER}`],
+  ])
+
+  const offer = card(
+    tx([Operation.manageSellOffer({ selling: USDC, buying: fake, amount: '1', price: '2' })])
+  )
+  assert.ok(rows(offer).some(([l, v]) => l === 'Buying' && v === `XLM issued by ${OTHER}`))
+  assert.ok(
+    rows(offer).some(([l, v]) => l === 'Price' && v === `2 XLM issued by ${OTHER} per 1 USDC`)
+  )
+  assert.ok(rows(offer).some(([l, v]) => l === 'Warning' && v === warning(OTHER)[1]))
+
+  const native = card(
+    tx([Operation.payment({ destination: THIRD, asset: Asset.native(), amount: '5' })])
+  )
+  assert.deepEqual(rows(native), [
+    ['To', THIRD],
+    ['Amount', '5.0000000 XLM'],
+  ])
+})
