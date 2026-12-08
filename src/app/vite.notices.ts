@@ -257,6 +257,24 @@ function noticeOf(dir: string, meta: Meta, sibling: string | undefined): string 
   return texts.join('\n\n')
 }
 
+// The Stellar SDK must ship as one copy of its ESM source per build, resolved through the browser
+// field: base32.js has a Node entry that needs a Buffer global and a browser entry that does not.
+export function checkShippedSdk(builds: string[]): void {
+  for (const build of builds) {
+    const list = JSON.parse(readFileSync(join(LISTS, `${build}.json`), 'utf8')) as string[]
+    const count = (re: RegExp) => list.filter((f) => re.test(f)).length
+    const problems = [
+      count(/@stellar\/stellar-sdk\/lib\/esm\/base\/generated\/curr_generated\.js$/) > 1 &&
+        'more than one copy of the Stellar XDR definitions',
+      count(/node_modules\/@stellar\/stellar-base\//) > 0 && 'a separate @stellar/stellar-base',
+      count(/@stellar\/stellar-sdk\/(dist|lib\/cjs|lib\/axios)\//) > 0 &&
+        'a prebuilt, CommonJS or axios build of @stellar/stellar-sdk',
+      count(/node_modules\/base32\.js\/index\.js$/) > 0 && 'the Node entry of base32.js',
+    ].filter(Boolean)
+    if (problems.length > 0) throw new Error(`The ${build} build ships ${problems.join(', ')}`)
+  }
+}
+
 // Writes the notices for the builds' recorded files to the repository root and into dist.
 export function writeNotices(builds: string[], dist: string): void {
   const shipped = new Set<string>()

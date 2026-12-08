@@ -6,7 +6,7 @@ import { resolve } from 'path'
 import { copyFileSync } from 'fs'
 import { execSync } from 'child_process'
 import { createRequire } from 'module'
-import { recordShipped, writeNotices } from './vite.notices'
+import { checkShippedSdk, recordShipped, writeNotices } from './vite.notices'
 
 const require = createRequire(import.meta.url)
 const pkg = require('../../package.json') as { version: string }
@@ -43,6 +43,7 @@ export default defineConfig({
           `node --experimental-vm-modules ${resolve(ROOT, 'node_modules/.bin/vite')} build --config ${resolve(__dirname, 'vite.bridge.config.ts')}`,
           { stdio: 'inherit', cwd: ROOT }
         )
+        checkShippedSdk(['app', 'background', 'content', 'bridge'])
         writeNotices(['app', 'background', 'content', 'bridge'], DIST)
         console.log('THIRD-PARTY-NOTICES.txt written to dist/')
       },
