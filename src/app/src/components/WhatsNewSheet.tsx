@@ -1,5 +1,5 @@
 import type { ComponentType } from 'react'
-import { FileSearch, Layers, ListChecks } from 'lucide-react'
+import { FileSearch, Layers, ListChecks, RefreshCw, StickyNote } from 'lucide-react'
 import { BottomSheet } from '@/components/BottomSheet'
 import { Button } from '@/components/ui/button'
 
@@ -22,6 +22,16 @@ const ITEMS: {
     icon: FileSearch,
     title: 'Full contract addresses',
     body: 'Addresses that start with W are shown in full when you sign.',
+  },
+  {
+    icon: StickyNote,
+    title: 'Memo check',
+    body: 'Cyphras stops a payment when the receiving account asks for a memo and none is added.',
+  },
+  {
+    icon: RefreshCw,
+    title: 'Smoother updates',
+    body: 'If an update is only half applied, Cyphras asks you to reload instead of showing an empty window.',
   },
 ]
 
