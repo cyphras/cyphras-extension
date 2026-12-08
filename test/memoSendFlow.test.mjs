@@ -556,47 +556,46 @@ test('the recipient changed during the price fetch: the review names the account
   )
 })
 
-test(
-  'the asset switched during the price fetch: the review mark is for the asset paid',
-  { todo: 'the review icon and mark still read the selected asset' },
-  async () => {
-    const FAKE_ISSUER = Keypair.fromRawEd25519Seed(Buffer.alloc(32, 0x22)).publicKey()
-    const page = await openSend()
-    page.balances.push(balance('USDC', FAKE_ISSUER, false))
-    page.pickStellarRecipient(PLAIN)
-    page
-      .one(
-        (n) => n.props.value === '' && typeof n.props.onChange === 'function' && n.type?.name,
-        'amount'
-      )
-      .props.onChange('1')
-    page.typeMemo('m')
-    page.selectAsset(`USDC:${FAKE_ISSUER}`)
-    const body = JSON.parse(byName.noDataEntry.body)
-    body.balances.push({
-      asset_type: 'credit_alphanum4',
-      asset_code: 'USDC',
-      asset_issuer: FAKE_ISSUER,
-      balance: '0',
-    })
-    answers[PLAIN] = () => new Response(JSON.stringify(body), { status: 200 })
-    const release = holdPrices(page)
-    const pressed = page.continueButton().props.onClick()
-    await tick()
-    await tick()
-    const i = page.hooks.indexOf(`USDC:${FAKE_ISSUER}`)
-    page.hooks[i] = `USDC:${USDC_ISSUER}`
-    release()
-    await pressed
-    await tick()
-    const [build] = page.built()
-    assert.equal(build.payment.assetIssuer, FAKE_ISSUER)
-    const marks = page.find((n) => n.type?.name === 'VerifiedMark' && n.props.code === 'USDC')
-    const reviewMarks = marks.filter((n) => n.props.issuer !== undefined)
-    assert.ok(reviewMarks.length > 0)
-    assert.ok(
-      reviewMarks.every((n) => n.props.issuer === build.payment.assetIssuer),
-      reviewMarks.map((n) => n.props.issuer).join()
+test('the asset switched during the price fetch: the review mark is for the asset paid', async () => {
+  const FAKE_ISSUER = Keypair.fromRawEd25519Seed(Buffer.alloc(32, 0x22)).publicKey()
+  const page = await openSend()
+  page.balances.push({ ...balance('USDC', FAKE_ISSUER, false), icon: 'fake.png' })
+  page.balances[1].icon = 'usdc.png'
+  page.pickStellarRecipient(PLAIN)
+  page
+    .one(
+      (n) => n.props.value === '' && typeof n.props.onChange === 'function' && n.type?.name,
+      'amount'
     )
-  }
-)
+    .props.onChange('1')
+  page.typeMemo('m')
+  page.selectAsset(`USDC:${FAKE_ISSUER}`)
+  const body = JSON.parse(byName.noDataEntry.body)
+  body.balances.push({
+    asset_type: 'credit_alphanum4',
+    asset_code: 'USDC',
+    asset_issuer: FAKE_ISSUER,
+    balance: '0',
+  })
+  answers[PLAIN] = () => new Response(JSON.stringify(body), { status: 200 })
+  const release = holdPrices(page)
+  const pressed = page.continueButton().props.onClick()
+  await tick()
+  await tick()
+  const i = page.hooks.indexOf(`USDC:${FAKE_ISSUER}`)
+  page.hooks[i] = `USDC:${USDC_ISSUER}`
+  release()
+  await pressed
+  await tick()
+  const [build] = page.built()
+  assert.equal(build.payment.assetIssuer, FAKE_ISSUER)
+  const marks = page.find((n) => n.type?.name === 'VerifiedMark' && n.props.code === 'USDC')
+  const reviewMarks = marks.filter((n) => n.props.issuer !== undefined)
+  assert.ok(reviewMarks.length > 0)
+  assert.ok(
+    reviewMarks.every((n) => n.props.issuer === build.payment.assetIssuer),
+    reviewMarks.map((n) => n.props.issuer).join()
+  )
+  const reviewIcon = page.one((n) => Array.isArray(n.props.chainIcons), 'review icon')
+  assert.equal(reviewIcon.props.icon, 'fake.png')
+})

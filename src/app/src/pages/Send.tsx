@@ -867,6 +867,9 @@ export default function Send() {
   const sheetOpen = step === 'confirm' || step === 'success'
   // The sheets show the payment as built, which is what Confirm signs, not the form as it is now.
   const reviewed = lastPreviewRef.current?.payment
+  const reviewedIcon = reviewed
+    ? balances.find((b) => b.code === reviewed.assetCode && b.issuer === reviewed.assetIssuer)?.icon
+    : undefined
   const shortDest = lastDestRef.current
     ? `${lastDestRef.current.slice(0, 4)}...${lastDestRef.current.slice(-4)}`
     : ''
@@ -1329,9 +1332,9 @@ export default function Send() {
               <TxResultHero
                 state="success"
                 amountText={`-${reviewed?.amount ?? ''}`}
-                code={reviewed?.assetCode ?? selectedAssetObj.code}
-                issuer={selectedAssetObj.issuer || undefined}
-                icon={selectedAssetObj.icon}
+                code={reviewed?.assetCode ?? ''}
+                issuer={reviewed?.assetIssuer || undefined}
+                icon={reviewedIcon}
                 chainIcon={stellarChain.icon}
                 subtitle={`to ${ownLabelFor(lastDestRef.current) ?? shortDest}`}
               />
@@ -1401,8 +1404,8 @@ export default function Send() {
             <div className="flex-1 overflow-y-auto px-5 py-4 flex flex-col gap-3 [&>*]:shrink-0">
               <div className="flex items-center gap-3 rounded-xl bg-card px-4 py-4">
                 <TokenAssetIcon
-                  code={selectedAssetObj.code}
-                  icon={selectedAssetObj.icon}
+                  code={reviewed?.assetCode ?? ''}
+                  icon={reviewedIcon}
                   chainIcons={[stellarChain.icon]}
                 />
                 <div className="min-w-0">
@@ -1412,8 +1415,8 @@ export default function Send() {
                       {reviewed?.assetCode}
                     </span>
                     <VerifiedMark
-                      code={selectedAssetObj.code}
-                      issuer={selectedAssetObj.issuer || undefined}
+                      code={reviewed?.assetCode ?? ''}
+                      issuer={reviewed?.assetIssuer || undefined}
                       className="ml-1 h-4 w-4"
                     />
                   </p>
