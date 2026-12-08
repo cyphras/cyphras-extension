@@ -16,6 +16,7 @@ import type { ChainBalance, ChainActivity } from '@ext-types/index'
 import { EVM_PROXY_BASE } from '@constants/backend'
 import { signAuthEntryXdr, signTransactionXdr, signMessageSep53 } from './signers/stellar'
 import { describeTransaction, planAuthEntry, type AuthEntryPlan } from './signers/describe'
+import { assembleTx, type SorobanSimResult } from './signers/simulation'
 import { deriveAccountAddresses } from './signers/addresses'
 import { bitcoinAddressFromPublicKey, deriveBitcoinKeyFromMnemonic } from './signers/bitcoin'
 import {
@@ -194,7 +195,6 @@ import {
   Contract,
   nativeToScVal,
   scValToNative,
-  SorobanDataBuilder,
   xdr,
   rpc as SorobanRpc,
   contract as StellarContract,
@@ -344,13 +344,6 @@ function scValSpecToXdr(spec: ScValSpec): xdr.ScVal {
   }
 }
 
-interface SorobanSimResult {
-  results?: Array<{ xdr?: string; auth?: string[] }>
-  minResourceFee?: string
-  transactionData?: string
-  error?: string
-}
-
 async function sorobanSimulate(rpcUrl: string, txXdr: string): Promise<SorobanSimResult | null> {
   try {
     const res = await fetch(rpcUrl, {
@@ -369,30 +362,6 @@ async function sorobanSimulate(rpcUrl: string, txXdr: string): Promise<SorobanSi
   } catch {
     return null
   }
-}
-
-function assembleTx(
-  baseTx: ReturnType<TransactionBuilder['build']>,
-  sim: SorobanSimResult
-): ReturnType<TransactionBuilder['build']> {
-  const baseFee = parseInt(baseTx.fee, 10)
-  const resourceFee = parseInt(sim.minResourceFee ?? '0', 10)
-
-  const builder = TransactionBuilder.cloneFrom(baseTx, { fee: String(baseFee + resourceFee) })
-
-  if (sim.transactionData) {
-    builder.setSorobanData(new SorobanDataBuilder(sim.transactionData).build())
-  }
-
-  // Soroban RPC returns auth under results[0].auth, not at the top level
-  const auth = (sim.results?.[0]?.auth ?? []).map((a) =>
-    xdr.SorobanAuthorizationEntry.fromXDR(a, 'base64')
-  )
-  builder.clearOperations()
-  const op = baseTx.operations[0] as Operation.InvokeHostFunction
-  builder.addOperation(Operation.invokeHostFunction({ ...op, auth }))
-
-  return builder.build()
 }
 
 function toJsonSafe(value: unknown): unknown {
@@ -2661,7 +2630,13 @@ async function handleExternalRequest(
             return
           }
 
-          const icAssembledTx = assembleTx(icBaseTx, icSim)
+          let icAssembledTx: ReturnType<typeof assembleTx>
+          try {
+            icAssembledTx = assembleTx(icBaseTx, icSim)
+          } catch (err) {
+            sendResponse({ error: { code: 'SIMULATE_FAILED', message: (err as Error).message } })
+            return
+          }
           const icAssembledXdr = icAssembledTx.toEnvelope().toXDR('base64')
 
           await storeApprovalPayload(id, {

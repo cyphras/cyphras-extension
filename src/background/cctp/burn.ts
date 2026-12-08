@@ -9,9 +9,7 @@ import {
   Contract,
   Keypair,
   nativeToScVal,
-  Operation,
   rpc as SorobanRpc,
-  SorobanDataBuilder,
   TransactionBuilder,
   xdr,
 } from '@stellar/stellar-sdk'
@@ -27,6 +25,7 @@ import {
 } from './encoding'
 import { listCctpJobs, patchCctpJob, withCctpAccountLock, type CctpJob } from './store'
 import { evmAddressFromPrivateKey, signEip1559 } from '../signers/evm'
+import { assembleTx, type SorobanSimResult } from '../signers/simulation'
 
 export const CCTP_DOMAIN_ETHEREUM = 0
 export const CCTP_DOMAIN_STELLAR = 27
@@ -131,30 +130,13 @@ export async function submitStellarInvoke(
     .setTimeout(env.txTimeout)
     .build()
 
-  const sim = await sorobanRpcCall<{
-    error?: string
-    minResourceFee?: string
-    transactionData?: string
-    results?: { auth?: string[] }[]
-  }>(env.sorobanRpcUrl, 'simulateTransaction', {
+  const sim = await sorobanRpcCall<SorobanSimResult>(env.sorobanRpcUrl, 'simulateTransaction', {
     transaction: baseTx.toEnvelope().toXDR('base64'),
     resourceConfig: { instructionLeeway: 3_000_000 },
   })
   if (sim.error) throw new Error(sim.error)
 
-  const baseFee = parseInt(baseTx.fee, 10)
-  const resourceFee = parseInt(sim.minResourceFee ?? '0', 10)
-  const builder = TransactionBuilder.cloneFrom(baseTx, { fee: String(baseFee + resourceFee) })
-  if (sim.transactionData) {
-    builder.setSorobanData(new SorobanDataBuilder(sim.transactionData).build())
-  }
-  const auth = (sim.results?.[0]?.auth ?? []).map((a) =>
-    xdr.SorobanAuthorizationEntry.fromXDR(a, 'base64')
-  )
-  builder.clearOperations()
-  const baseOp = baseTx.operations[0] as Operation.InvokeHostFunction
-  builder.addOperation(Operation.invokeHostFunction({ ...baseOp, auth }))
-  const assembled = builder.build()
+  const assembled = assembleTx(baseTx, sim)
   assembled.sign(Keypair.fromSecret(env.stellarSecret))
 
   const hash = assembled.hash().toString('hex')

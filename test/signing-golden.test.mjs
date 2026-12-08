@@ -3,18 +3,14 @@
 // deterministic, so any later SDK must give the same bytes.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import {
-  Networks,
-  Operation,
-  SorobanDataBuilder,
-  TransactionBuilder,
-  xdr,
-} from '@stellar/stellar-sdk'
+import { readFileSync } from 'node:fs'
+import { Address, Keypair, Networks, TransactionBuilder, xdr } from '@stellar/stellar-sdk'
 import { resolveSources } from './support/sources.mjs'
 
 resolveSources()
 const { signMessageSep53, signTransactionXdr } =
   await import('../src/background/signers/stellar.ts')
+const { assembleTx } = await import('../src/background/signers/simulation.ts')
 
 // Raw ed25519 seed of 32 bytes 0x07; a test key that never held funds.
 const SECRET = 'SADQOBYHA4DQOBYHA4DQOBYHA4DQOBYHA4DQOBYHA4DQOBYHA4DQP54X'
@@ -78,14 +74,47 @@ test('a classic payment signs to the same envelope', () => {
 
 test('a simulated contract call assembles to the same transaction', () => {
   const base = TransactionBuilder.fromXDR(INVOKE_BASE, Networks.TESTNET)
-  const builder = TransactionBuilder.cloneFrom(base, {
-    fee: String(parseInt(base.fee, 10) + parseInt(SOURCE_ACCOUNT_SIM.minResourceFee, 10)),
-  })
-  builder.setSorobanData(new SorobanDataBuilder(SOURCE_ACCOUNT_SIM.transactionData).build())
-  builder.clearOperations()
-  const auth = SOURCE_ACCOUNT_SIM.results[0].auth.map((a) =>
-    xdr.SorobanAuthorizationEntry.fromXDR(a, 'base64')
+  assert.equal(assembleTx(base, SOURCE_ACCOUNT_SIM).toEnvelope().toXDR('base64'), ASSEMBLED)
+})
+
+test('simulated auth that needs another signature is refused before signing', () => {
+  const base = TransactionBuilder.fromXDR(INVOKE_BASE, Networks.TESTNET)
+  const sourceEntry = xdr.SorobanAuthorizationEntry.fromXDR(
+    SOURCE_ACCOUNT_SIM.results[0].auth[0],
+    'base64'
   )
-  builder.addOperation(Operation.invokeHostFunction({ ...base.operations[0], auth }))
-  assert.equal(builder.build().toEnvelope().toXDR('base64'), ASSEMBLED)
+  // constructed: the same invocation, authorized by another address with ADDRESS_V2
+  const otherV2 = new xdr.SorobanAuthorizationEntry({
+    credentials: xdr.SorobanCredentials.sorobanCredentialsAddressV2(
+      new xdr.SorobanAddressCredentials({
+        address: new Address(
+          Keypair.fromRawEd25519Seed(Buffer.alloc(32, 9)).publicKey()
+        ).toScAddress(),
+        nonce: new xdr.Int64(1n),
+        signatureExpirationLedger: 100,
+        signature: xdr.ScVal.scvVoid(),
+      })
+    ),
+    rootInvocation: sourceEntry.rootInvocation(),
+  }).toXDR('base64')
+  for (const auth of [
+    [otherV2],
+    [SOURCE_ACCOUNT_SIM.results[0].auth[0], otherV2],
+    ['%%not base64'],
+  ]) {
+    assert.throws(() => assembleTx(base, { ...SOURCE_ACCOUNT_SIM, results: [{ auth }] }))
+  }
+})
+
+test('both simulation paths assemble through the refusing helper', () => {
+  const source = (path) => readFileSync(new URL(path, import.meta.url), 'utf8')
+  const burn = source('../src/background/cctp/burn.ts')
+  assert.ok(burn.indexOf('assembleTx(baseTx, sim)') < burn.indexOf('assembled.sign('))
+  assert.ok(!burn.includes('SorobanAuthorizationEntry.fromXDR'))
+  const index = source('../src/background/index.ts')
+  assert.ok(!index.includes('function assembleTx('))
+  assert.match(
+    index,
+    /icAssembledTx = assembleTx\(icBaseTx, icSim\)\n\s*\} catch \(err\) \{\n\s*sendResponse\(\{ error: \{ code: 'SIMULATE_FAILED'/
+  )
 })
