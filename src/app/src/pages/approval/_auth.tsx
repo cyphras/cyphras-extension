@@ -213,3 +213,13 @@ export function SubCallRows({
     </>
   )
 }
+
+/** Shown when the wallet's network or account is no longer the one the request was made on. */
+export function RequestChangedBox({ change }: { change: 'network' | 'account' }) {
+  return (
+    <WarningBox
+      title={change === 'network' ? 'The wallet network changed' : 'The wallet account changed'}
+      body="This request was made for a different network or account than the wallet uses now, so it cannot be signed. Reject it and try again from the site."
+    />
+  )
+}

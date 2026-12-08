@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useWallet } from '@/context/WalletContext'
 import { useNetwork } from '@/context/NetworkContext'
 import { KeyRound, ChevronDown, ChevronUp, Copy, Check } from 'lucide-react'
 import { Asset } from '@stellar/stellar-sdk'
@@ -10,13 +9,16 @@ import {
   type AuthEntryPlan,
   type AuthSummary,
 } from '@bg/signers/describe'
+import { requestChange, requestContextOf, type RequestContext } from '@bg/signers/request'
 import { APPROVAL_PAYLOAD_STORAGE_KEY } from '@constants/external'
+import { useLivePublicKey } from './_request'
 import { ApprovalShell, ActionHeader, InfoCard, InfoRow, TrustNote, AddressChip } from './_shell'
 import {
   AddressValue,
   CreateRows,
   CredentialWords,
   NameValue,
+  RequestChangedBox,
   SignerRows,
   SubCallRows,
   TokenRows,
@@ -28,7 +30,7 @@ import { useStellarChain } from '@/hooks/useStellarChain'
 type View =
   | { state: 'loading' }
   | { state: 'undecodable' }
-  | { state: 'decoded'; summary: AuthSummary; plan: AuthEntryPlan | null }
+  | { state: 'decoded'; summary: AuthSummary; plan: AuthEntryPlan; request: RequestContext }
 
 const NO_PLACE =
   "This authorization does not have exactly one place for this wallet's signature, so it cannot be signed. Reject it and check with the site."
@@ -43,17 +45,20 @@ const NOT_SIGNABLE = {
 }
 
 export default function SignAuthEntry() {
-  const { status } = useWallet()
-  const stellarChain = useStellarChain()
-  const { activeNetwork } = useNetwork()
-  const nativeContract = useMemo(
-    () => Asset.native().contractId(activeNetwork.passphrase),
-    [activeNetwork.passphrase]
-  )
   const [origin, setOrigin] = useState('')
   const [requestId, setRequestId] = useState('')
   // null until the payload is read
   const [entryXdr, setEntryXdr] = useState<string | null>(null)
+  const [request, setRequest] = useState<RequestContext | null>(null)
+  const stellarChain = useStellarChain(
+    request ? { id: request.networkId, name: request.networkName } : undefined
+  )
+  const { activeNetwork, loading: networkLoading } = useNetwork()
+  const livePublicKey = useLivePublicKey()
+  const nativeContract = useMemo(
+    () => (request ? Asset.native().contractId(request.networkPassphrase) : ''),
+    [request]
+  )
   const [showXdr, setShowXdr] = useState(false)
   const [copied, setCopied] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -75,22 +80,22 @@ export default function SignAuthEntry() {
       >
       const payload = store[id]
       if (payload?.origin) setOrigin(payload.origin)
+      setRequest(requestContextOf(payload))
       setEntryXdr(payload?.entryXdr ?? '')
     })
   }, [])
 
   const view = useMemo<View>(() => {
     if (entryXdr === null) return { state: 'loading' }
+    if (!request) return { state: 'undecodable' }
     try {
       const summary = describeAuthEntry(decodeAuthEntry(entryXdr))
-      const plan = status.publicKey
-        ? planAuthEntry(entryXdr, status.publicKey, activeNetwork.passphrase)
-        : null
-      return { state: 'decoded', summary, plan }
+      const plan = planAuthEntry(entryXdr, request.publicKey, request.networkPassphrase)
+      return { state: 'decoded', summary, plan, request }
     } catch {
       return { state: 'undecodable' }
     }
-  }, [entryXdr, status.publicKey, activeNetwork.passphrase])
+  }, [entryXdr, request])
 
   function handleCopy() {
     navigator.clipboard.writeText(entryXdr ?? '')
@@ -108,7 +113,15 @@ export default function SignAuthEntry() {
   const decoded = view.state === 'decoded' ? view : null
   const plan = decoded?.plan ?? null
   const summary = decoded?.summary
-  const self = status.publicKey ?? undefined
+  const self = request?.publicKey
+  const contextKnown = !networkLoading && livePublicKey !== undefined
+  const change =
+    request && contextKnown
+      ? requestChange(request, {
+          networkPassphrase: activeNetwork.passphrase,
+          publicKey: livePublicKey,
+        })
+      : null
 
   return (
     <ApprovalShell
@@ -118,7 +131,7 @@ export default function SignAuthEntry() {
         label: 'Authorize',
         loadingLabel: 'Authorizing...',
         onClick: () => respond(true),
-        disabled: !plan?.signable || loading,
+        disabled: !plan?.signable || !contextKnown || change !== null || loading,
       }}
       secondary={{ label: 'Reject', onClick: () => respond(false) }}
     >
@@ -128,6 +141,7 @@ export default function SignAuthEntry() {
         subtitle="This site wants you to authorize a Soroban contract call"
       />
 
+      {change && <RequestChangedBox change={change} />}
       {view.state === 'undecodable' && (
         <WarningBox
           title="This request cannot be read"
@@ -139,9 +153,9 @@ export default function SignAuthEntry() {
       )}
 
       <InfoCard>
-        {status.publicKey && (
+        {request && (
           <InfoRow label="Signing as">
-            <AddressChip publicKey={status.publicKey} />
+            <AddressChip publicKey={request.publicKey} />
           </InfoRow>
         )}
         <InfoRow label="Network">

@@ -17,6 +17,7 @@ import { EVM_PROXY_BASE } from '@constants/backend'
 import { signAuthEntryXdr, signTransactionXdr, signMessageSep53 } from './signers/stellar'
 import { describeTransaction, planAuthEntry, type AuthEntryPlan } from './signers/describe'
 import { assembleTx, type SorobanSimResult } from './signers/simulation'
+import { requestChange, requestFields } from './signers/request'
 import { deriveAccountAddresses } from './signers/addresses'
 import { bitcoinAddressFromPublicKey, deriveBitcoinKeyFromMnemonic } from './signers/bitcoin'
 import {
@@ -248,6 +249,36 @@ function isAssetCode(v: unknown): v is string {
 
 function isNonEmptyString(v: unknown): v is string {
   return typeof v === 'string' && v.length > 0
+}
+
+// The wallet's network and account read again after approval: a request is signed only on the
+// network and account it was made on, which a network switch while its window is open would change.
+async function changedSince(
+  network: NetworkConfig,
+  publicKey: string
+): Promise<Record<string, string> | null> {
+  const live = await getActiveNetwork()
+  const session = await chrome.storage.session?.get(SESSION_KEY)
+  const change = requestChange(
+    { networkPassphrase: network.passphrase, publicKey },
+    {
+      networkPassphrase: live.passphrase,
+      publicKey: (session?.[SESSION_KEY] as string | undefined) ?? null,
+    }
+  )
+  if (change === 'network') {
+    return {
+      code: 'NETWORK_MISMATCH',
+      message: 'The wallet network changed after this request; send it again',
+    }
+  }
+  if (change === 'account') {
+    return {
+      code: 'NOT_ALLOWED',
+      message: 'The wallet account changed after this request; send it again',
+    }
+  }
+  return null
 }
 
 // Refused before any window opens: the approval page could show nothing of it.
@@ -1304,7 +1335,11 @@ async function handleExternalRequest(
         const networkPassphrase = activeNetwork.passphrase
 
         // Store full XDR in session storage - approval window reads from there (no truncation)
-        await storeApprovalPayload(id, { xdr, origin })
+        await storeApprovalPayload(id, {
+          xdr,
+          origin,
+          ...requestFields(activeNetwork, txPubkey),
+        })
         const txParams = new URLSearchParams({ id, origin })
         const txApproved = await waitForApproval(id, `/sign-transaction?${txParams}`)
         await clearApprovalPayload(id)
@@ -1312,6 +1347,11 @@ async function handleExternalRequest(
         if (!txApproved) {
           trackSignRejected('transaction')
           sendResponse({ error: { code: 'USER_REJECTED', message: 'User rejected the request' } })
+          return
+        }
+        const txChange = await changedSince(activeNetwork, txPubkey)
+        if (txChange) {
+          sendResponse({ error: txChange })
           return
         }
 
@@ -1451,13 +1491,22 @@ async function handleExternalRequest(
         if (rejectForeignNetwork(payload, activeNetwork.passphrase, sendResponse)) return
         const sasPassphrase = activeNetwork.passphrase
 
-        await storeApprovalPayload(id, { xdr: sasXdr, origin })
+        await storeApprovalPayload(id, {
+          xdr: sasXdr,
+          origin,
+          ...requestFields(activeNetwork, sasPubkey),
+        })
         const sasParams = new URLSearchParams({ id, origin })
         const sasApproved = await waitForApproval(id, `/sign-transaction?${sasParams}`)
         await clearApprovalPayload(id)
 
         if (!sasApproved) {
           sendResponse({ error: { code: 'USER_REJECTED', message: 'User rejected the request' } })
+          return
+        }
+        const sasChange = await changedSince(activeNetwork, sasPubkey)
+        if (sasChange) {
+          sendResponse({ error: sasChange })
           return
         }
 
@@ -1668,7 +1717,11 @@ async function handleExternalRequest(
           return
         }
 
-        await storeApprovalPayload(id, { entryXdr, origin })
+        await storeApprovalPayload(id, {
+          entryXdr,
+          origin,
+          ...requestFields(activeNetwork, saePubkey),
+        })
         const saeParams = new URLSearchParams({ id, origin })
         const saeApproved = await waitForApproval(id, `/sign-auth-entry?${saeParams}`)
 
@@ -1677,6 +1730,11 @@ async function handleExternalRequest(
         if (!saeApproved) {
           trackSignRejected('authEntry')
           sendResponse({ error: { code: 'USER_REJECTED', message: 'User rejected the request' } })
+          return
+        }
+        const saeChange = await changedSince(activeNetwork, saePubkey)
+        if (saeChange) {
+          sendResponse({ error: saeChange })
           return
         }
 
@@ -2648,6 +2706,7 @@ async function handleExternalRequest(
             contractId: icContractId,
             method: icMethod,
             origin,
+            ...requestFields(icNetwork, icPubkey),
           })
           const icParams = new URLSearchParams({ id, origin })
           const icApproved = await waitForApproval(id, `/sign-transaction?${icParams}`)
@@ -2655,6 +2714,11 @@ async function handleExternalRequest(
 
           if (!icApproved) {
             sendResponse({ error: { code: 'USER_REJECTED', message: 'User rejected the request' } })
+            return
+          }
+          const icChange = await changedSince(icNetwork, icPubkey)
+          if (icChange) {
+            sendResponse({ error: icChange })
             return
           }
 

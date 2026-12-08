@@ -210,7 +210,7 @@ test('the approval page signs only what it decoded', () => {
     'utf8'
   )
   assert.match(page, /describeTransaction\(/)
-  assert.match(page, /disabled: !summary \|\| !status\.publicKey \|\| loading/)
+  assert.match(page, /disabled: !summary \|\| !contextKnown \|\| change !== null \|\| loading/)
   assert.ok(!page.includes('TransactionBuilder.fromXDR('))
 })
 

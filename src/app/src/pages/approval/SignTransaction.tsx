@@ -1,16 +1,18 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useWallet } from '@/context/WalletContext'
 import { useNetwork } from '@/context/NetworkContext'
 import { Asset } from '@stellar/stellar-sdk'
 import { PenLine, ChevronDown, ChevronUp, Copy, Check } from 'lucide-react'
 import { describeTransaction, type InvokeSummary, type TxSummary } from '@bg/signers/describe'
+import { requestChange, requestContextOf, type RequestContext } from '@bg/signers/request'
 import { APPROVAL_PAYLOAD_STORAGE_KEY } from '@constants/external'
+import { useLivePublicKey } from './_request'
 import { ApprovalShell, ActionHeader, InfoCard, InfoRow, TrustNote, AddressChip } from './_shell'
 import {
   AddressValue,
   CreateRows,
   CredentialWords,
   NameValue,
+  RequestChangedBox,
   SignerRows,
   SubCallRows,
   TokenRows,
@@ -19,7 +21,10 @@ import {
 import { NetworkValue } from '@/components/TxDetailParts'
 import { useStellarChain } from '@/hooks/useStellarChain'
 
-type View = { state: 'loading' } | { state: 'ready'; summary: TxSummary } | { state: 'undecodable' }
+type View =
+  | { state: 'loading' }
+  | { state: 'ready'; summary: TxSummary; request: RequestContext }
+  | { state: 'undecodable' }
 
 const ACTIONS: Record<InvokeSummary['action'], string> = {
   call: 'Call contract',
@@ -97,17 +102,20 @@ function InvokeCard({
 }
 
 export default function SignTransaction() {
-  const { status } = useWallet()
-  const stellarChain = useStellarChain()
-  const { activeNetwork } = useNetwork()
-  const nativeContract = useMemo(
-    () => Asset.native().contractId(activeNetwork.passphrase),
-    [activeNetwork.passphrase]
-  )
   const [origin, setOrigin] = useState('')
   const [requestId, setRequestId] = useState('')
   const [xdr, setXdr] = useState('')
   const [view, setView] = useState<View>({ state: 'loading' })
+  const request = view.state === 'ready' ? view.request : null
+  const stellarChain = useStellarChain(
+    request ? { id: request.networkId, name: request.networkName } : undefined
+  )
+  const { activeNetwork, loading: networkLoading } = useNetwork()
+  const livePublicKey = useLivePublicKey()
+  const nativeContract = useMemo(
+    () => (request ? Asset.native().contractId(request.networkPassphrase) : ''),
+    [request]
+  )
   const [loading, setLoading] = useState(false)
   const [xdrExpanded, setXdrExpanded] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -131,8 +139,10 @@ export default function SignTransaction() {
       const xdrValue = payload?.xdr ?? ''
       if (payload?.origin) setOrigin(payload.origin)
       setXdr(xdrValue)
+      const context = requestContextOf(payload)
       try {
-        setView({ state: 'ready', summary: describeTransaction(xdrValue) })
+        if (!context) throw new Error('The request names no network or account')
+        setView({ state: 'ready', summary: describeTransaction(xdrValue), request: context })
       } catch {
         setView({ state: 'undecodable' })
       }
@@ -159,7 +169,15 @@ export default function SignTransaction() {
   }
 
   const summary = view.state === 'ready' ? view.summary : null
-  const self = status.publicKey ?? undefined
+  const self = request?.publicKey
+  const contextKnown = !networkLoading && livePublicKey !== undefined
+  const change =
+    request && contextKnown
+      ? requestChange(request, {
+          networkPassphrase: activeNetwork.passphrase,
+          publicKey: livePublicKey,
+        })
+      : null
 
   return (
     <ApprovalShell
@@ -169,7 +187,7 @@ export default function SignTransaction() {
         label: 'Sign',
         loadingLabel: 'Signing...',
         onClick: handleSign,
-        disabled: !summary || !status.publicKey || loading,
+        disabled: !summary || !contextKnown || change !== null || loading,
       }}
       secondary={{ label: 'Reject', onClick: handleReject }}
     >
@@ -179,6 +197,7 @@ export default function SignTransaction() {
         subtitle="Review this transaction before signing"
       />
 
+      {change && <RequestChangedBox change={change} />}
       {view.state === 'undecodable' && (
         <WarningBox
           title="This request cannot be read"
@@ -187,9 +206,9 @@ export default function SignTransaction() {
       )}
 
       <InfoCard>
-        {status.publicKey && (
+        {request && (
           <InfoRow label="Signing as">
-            <AddressChip publicKey={status.publicKey} />
+            <AddressChip publicKey={request.publicKey} />
           </InfoRow>
         )}
         <InfoRow label="Network">
