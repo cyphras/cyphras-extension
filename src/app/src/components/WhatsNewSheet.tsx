@@ -1,5 +1,5 @@
 import type { ComponentType } from 'react'
-import { ListChecks, ReceiptText, RotateCcw } from 'lucide-react'
+import { FileSearch, Layers, ListChecks } from 'lucide-react'
 import { BottomSheet } from '@/components/BottomSheet'
 import { Button } from '@/components/ui/button'
 
@@ -9,19 +9,19 @@ const ITEMS: {
   body: string
 }[] = [
   {
-    icon: ReceiptText,
-    title: 'Fee review',
-    body: 'When the network fee is high, you see it and the most you will pay first.',
-  },
-  {
-    icon: RotateCcw,
-    title: 'Restore the pool',
-    body: 'Bring the pool data back yourself if it drops out of storage, under Advanced.',
-  },
-  {
     icon: ListChecks,
-    title: 'Clearer private activity',
-    body: 'One row per payment, and plain words when a relayer does not send it.',
+    title: 'Clearer contract requests',
+    body: 'Before you sign, see each contract, function and signer a site asks for.',
+  },
+  {
+    icon: Layers,
+    title: 'Protocol 30 support',
+    body: 'Sign transactions and authorizations in the newer Stellar formats.',
+  },
+  {
+    icon: FileSearch,
+    title: 'Full contract addresses',
+    body: 'Addresses that start with W are shown in full when you sign.',
   },
 ]
 
