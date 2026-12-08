@@ -1,25 +1,79 @@
 import { useEffect, useState } from 'react'
 import { useWallet } from '@/context/WalletContext'
-import { useNetwork } from '@/context/NetworkContext'
 import { PenLine, ChevronDown, ChevronUp, Copy, Check } from 'lucide-react'
-import { TransactionBuilder, Transaction } from '@stellar/stellar-sdk'
+import { describeTransaction, type InvokeSummary, type TxSummary } from '@bg/signers/describe'
 import { APPROVAL_PAYLOAD_STORAGE_KEY } from '@constants/external'
 import { ApprovalShell, ActionHeader, InfoCard, InfoRow, TrustNote, AddressChip } from './_shell'
+import { AddressValue, CredentialWords, NameValue, SignerRows, WarningBox } from './_auth'
 import { NetworkValue } from '@/components/TxDetailParts'
 import { useStellarChain } from '@/hooks/useStellarChain'
 
+type View = { state: 'loading' } | { state: 'ready'; summary: TxSummary } | { state: 'undecodable' }
+
+const ACTIONS: Record<InvokeSummary['action'], string> = {
+  call: 'Call contract',
+  createContract: 'Create contract',
+  uploadWasm: 'Upload contract code',
+}
+
+function stroopsToXlm(stroops: string): string {
+  const value = BigInt(stroops)
+  return `${value / 10_000_000n}.${(value % 10_000_000n).toString().padStart(7, '0')}`
+}
+
+function InvokeCard({ invoke, self }: { invoke: InvokeSummary; self?: string }) {
+  return (
+    <InfoCard>
+      <InfoRow label="Action">
+        <span className="text-sm font-medium text-foreground">{ACTIONS[invoke.action]}</span>
+      </InfoRow>
+      {invoke.contract && (
+        <InfoRow label="Contract">
+          <AddressValue address={invoke.contract} self={self} />
+        </InfoRow>
+      )}
+      {invoke.function !== undefined && (
+        <InfoRow label="Function">
+          <NameValue name={invoke.function} />
+        </InfoRow>
+      )}
+      {invoke.auth.map((auth, i) => (
+        <div key={i} className="divide-y divide-border">
+          <InfoRow label={`Authorization ${i + 1}`}>
+            <CredentialWords type={auth.type} />
+          </InfoRow>
+          <SignerRows auth={auth} self={self} />
+          {auth.rootContract && auth.rootContract !== invoke.contract && (
+            <InfoRow label="For contract">
+              <AddressValue address={auth.rootContract} self={self} />
+            </InfoRow>
+          )}
+          {auth.rootFunction !== undefined && auth.rootFunction !== invoke.function && (
+            <InfoRow label="For function">
+              <NameValue name={auth.rootFunction} />
+            </InfoRow>
+          )}
+        </div>
+      ))}
+      {invoke.auth.length === 0 && (
+        <InfoRow label="Authorizations">
+          <span className="text-sm font-medium text-foreground">None</span>
+        </InfoRow>
+      )}
+    </InfoCard>
+  )
+}
+
 export default function SignTransaction() {
   const { status } = useWallet()
-  const { activeNetwork } = useNetwork()
   const stellarChain = useStellarChain()
   const [origin, setOrigin] = useState('')
   const [requestId, setRequestId] = useState('')
   const [xdr, setXdr] = useState('')
+  const [view, setView] = useState<View>({ state: 'loading' })
   const [loading, setLoading] = useState(false)
   const [xdrExpanded, setXdrExpanded] = useState(false)
   const [copied, setCopied] = useState(false)
-  const [feeXlm, setFeeXlm] = useState<string | null>(null)
-  const [operationCount, setOperationCount] = useState<number | null>(null)
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.hash.split('?')[1] ?? '')
@@ -27,7 +81,10 @@ export default function SignTransaction() {
     setRequestId(id)
     setOrigin(params.get('origin') ?? '')
 
-    if (!id) return
+    if (!id) {
+      setView({ state: 'undecodable' })
+      return
+    }
     chrome.storage.session?.get(APPROVAL_PAYLOAD_STORAGE_KEY).then((result) => {
       const store = (result?.[APPROVAL_PAYLOAD_STORAGE_KEY] ?? {}) as Record<
         string,
@@ -37,17 +94,10 @@ export default function SignTransaction() {
       const xdrValue = payload?.xdr ?? ''
       if (payload?.origin) setOrigin(payload.origin)
       setXdr(xdrValue)
-      if (xdrValue) {
-        try {
-          const tx = TransactionBuilder.fromXDR(xdrValue, activeNetwork.passphrase)
-          const feeStroops = parseInt(tx.fee ?? '0')
-          setFeeXlm((feeStroops / 10_000_000).toFixed(7))
-          if (tx instanceof Transaction) {
-            setOperationCount(tx.operations.length)
-          }
-        } catch {
-          /* malformed XDR */
-        }
+      try {
+        setView({ state: 'ready', summary: describeTransaction(xdrValue) })
+      } catch {
+        setView({ state: 'undecodable' })
       }
     })
   }, [])
@@ -71,6 +121,9 @@ export default function SignTransaction() {
     )
   }
 
+  const summary = view.state === 'ready' ? view.summary : null
+  const self = status.publicKey ?? undefined
+
   return (
     <ApprovalShell
       origin={origin}
@@ -79,7 +132,7 @@ export default function SignTransaction() {
         label: 'Sign',
         loadingLabel: 'Signing...',
         onClick: handleSign,
-        disabled: !status.publicKey,
+        disabled: !summary || !status.publicKey || loading,
       }}
       secondary={{ label: 'Reject', onClick: handleReject }}
     >
@@ -88,6 +141,13 @@ export default function SignTransaction() {
         title="Sign Transaction"
         subtitle="Review this transaction before signing"
       />
+
+      {view.state === 'undecodable' && (
+        <WarningBox
+          title="This request cannot be read"
+          body="Cyphras could not decode this transaction, so it cannot be signed. Reject it and try again from the site."
+        />
+      )}
 
       <InfoCard>
         {status.publicKey && (
@@ -100,17 +160,28 @@ export default function SignTransaction() {
             <NetworkValue name={stellarChain.name} icon={stellarChain.icon} />
           </span>
         </InfoRow>
-        {feeXlm && (
+        {summary && (
           <InfoRow label="Network fee">
-            <span className="text-sm font-medium text-foreground">{feeXlm} XLM</span>
+            <span className="text-sm font-medium text-foreground">
+              {stroopsToXlm(summary.fee)} XLM
+            </span>
           </InfoRow>
         )}
-        {operationCount !== null && (
+        {summary?.feeSource && (
+          <InfoRow label="Fee paid by">
+            <AddressValue address={summary.feeSource} self={self} />
+          </InfoRow>
+        )}
+        {summary && (
           <InfoRow label="Operations">
-            <span className="text-sm font-medium text-foreground">{operationCount}</span>
+            <span className="text-sm font-medium text-foreground">{summary.operations.length}</span>
           </InfoRow>
         )}
       </InfoCard>
+
+      {summary?.operations.map(
+        (op, i) => op.invoke && <InvokeCard key={i} invoke={op.invoke} self={self} />
+      )}
 
       {xdr && (
         <div className="rounded-xl bg-card overflow-hidden">

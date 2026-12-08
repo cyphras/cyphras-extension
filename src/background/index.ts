@@ -15,6 +15,7 @@ import { getCuratedEvmTokens } from './evmAssets'
 import type { ChainBalance, ChainActivity } from '@ext-types/index'
 import { EVM_PROXY_BASE } from '@constants/backend'
 import { signTransactionXdr, signMessageSep53 } from './signers/stellar'
+import { describeTransaction } from './signers/describe'
 import { deriveAccountAddresses } from './signers/addresses'
 import { bitcoinAddressFromPublicKey, deriveBitcoinKeyFromMnemonic } from './signers/bitcoin'
 import {
@@ -248,6 +249,21 @@ function isAssetCode(v: unknown): v is string {
 
 function isNonEmptyString(v: unknown): v is string {
   return typeof v === 'string' && v.length > 0
+}
+
+// Refused before any window opens: the approval page could show nothing of it.
+const UNDECODABLE_TRANSACTION = {
+  code: 'INVALID_PARAMS',
+  message: 'Transaction could not be decoded',
+}
+
+function isDescribable(txXdr: string): boolean {
+  try {
+    describeTransaction(txXdr)
+    return true
+  } catch {
+    return false
+  }
 }
 
 // Stores full XDR/data for approval windows so we don't truncate in URL params.
@@ -1310,6 +1326,10 @@ async function handleExternalRequest(
           sendResponse({ error: { code: 'INVALID_PARAMS', message: 'xdr is required' } })
           return
         }
+        if (!isDescribable(xdr)) {
+          sendResponse({ error: UNDECODABLE_TRANSACTION })
+          return
+        }
 
         const activeNetwork = await getActiveNetwork()
         if (rejectForeignNetwork(payload, activeNetwork.passphrase, sendResponse)) return
@@ -1454,6 +1474,10 @@ async function handleExternalRequest(
           sendResponse({ error: { code: 'INVALID_PARAMS', message: 'xdr is required' } })
           return
         }
+        if (!isDescribable(sasXdr)) {
+          sendResponse({ error: UNDECODABLE_TRANSACTION })
+          return
+        }
 
         const activeNetwork = await getActiveNetwork()
         if (rejectForeignNetwork(payload, activeNetwork.passphrase, sendResponse)) return
@@ -1470,10 +1494,7 @@ async function handleExternalRequest(
         }
 
         try {
-          const tx = TransactionBuilder.fromXDR(sasXdr, sasPassphrase)
-          const keypair = Keypair.fromSecret(sasSecret)
-          tx.sign(keypair)
-          const signedXdr = tx.toEnvelope().toXDR('base64')
+          const signedXdr = signTransactionXdr(sasXdr, sasPassphrase, sasSecret)
 
           const res = await fetch(`${activeNetwork.horizonUrl}/transactions`, {
             method: 'POST',
