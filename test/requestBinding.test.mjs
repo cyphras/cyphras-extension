@@ -11,7 +11,7 @@ import { resolveSources } from './support/sources.mjs'
 import { OTHER, WALLET } from './support/auth.mjs'
 
 resolveSources()
-const { requestChange, requestContextOf, requestFields } =
+const { requestChanges, requestContextOf, requestFields } =
   await import('../src/background/signers/request.ts')
 
 const source = (path) => readFileSync(new URL(path, import.meta.url), 'utf8')
@@ -20,22 +20,13 @@ const index = source('../src/background/index.ts')
 const REQUEST = { networkPassphrase: Networks.PUBLIC, publicKey: WALLET }
 
 test('a change of network or account is named; the same wallet is not', () => {
-  assert.equal(
-    requestChange(REQUEST, { networkPassphrase: Networks.PUBLIC, publicKey: WALLET }),
-    null
-  )
-  assert.equal(
-    requestChange(REQUEST, { networkPassphrase: Networks.TESTNET, publicKey: WALLET }),
-    'network'
-  )
-  assert.equal(
-    requestChange(REQUEST, { networkPassphrase: Networks.PUBLIC, publicKey: OTHER }),
-    'account'
-  )
-  assert.equal(
-    requestChange(REQUEST, { networkPassphrase: Networks.PUBLIC, publicKey: null }),
-    'account'
-  )
+  const live = (networkPassphrase, publicKey) =>
+    requestChanges(REQUEST, { networkPassphrase, publicKey })
+  assert.deepEqual(live(Networks.PUBLIC, WALLET), [])
+  assert.deepEqual(live(Networks.TESTNET, WALLET), ['network'])
+  assert.deepEqual(live(Networks.PUBLIC, OTHER), ['account'])
+  assert.deepEqual(live(Networks.PUBLIC, null), ['account'])
+  assert.deepEqual(live(Networks.TESTNET, OTHER), ['network', 'account'])
 })
 
 test('the approval payload carries the request network and account, and a payload without them is unreadable', () => {
@@ -84,10 +75,11 @@ test('both approval pages show, plan and enable from the request, not the live w
   for (const page of ['SignTransaction.tsx', 'SignAuthEntry.tsx']) {
     const text = source(`../src/app/src/pages/approval/${page}`)
     assert.match(text, /requestContextOf\(/, page)
-    assert.match(text, /requestChange\(/, page)
+    assert.match(text, /requestChanges\(/, page)
+    assert.match(text, /<RequestChangedBoxes/, page)
     assert.match(text, /<AddressChip publicKey=\{request\.publicKey\} \/>/, page)
     assert.match(text, /useStellarChain\(\s*request/, page)
-    assert.match(text, /disabled: [^\n]*change/, page)
+    assert.match(text, /disabled:[\s\S]{0,120}changes\.length > 0/, page)
   }
   const auth = source('../src/app/src/pages/approval/SignAuthEntry.tsx')
   assert.match(auth, /planAuthEntry\(entryXdr, request\.publicKey, request\.networkPassphrase\)/)

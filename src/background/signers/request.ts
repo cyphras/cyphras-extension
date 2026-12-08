@@ -32,14 +32,15 @@ export function requestContextOf(
 }
 
 /**
- * What changed in the wallet since the request was made, or null when it is still on the same
- * network and account. A locked wallet (no account) counts as an account change.
+ * What changed in the wallet since the request was made, network first; empty when it is still on
+ * the same network and account. A locked wallet (no account) counts as an account change.
  */
-export function requestChange(
+export function requestChanges(
   request: { networkPassphrase: string; publicKey: string },
   live: { networkPassphrase: string; publicKey: string | null }
-): 'network' | 'account' | null {
-  if (live.networkPassphrase !== request.networkPassphrase) return 'network'
-  if (live.publicKey !== request.publicKey) return 'account'
-  return null
+): ('network' | 'account')[] {
+  const changes: ('network' | 'account')[] = []
+  if (live.networkPassphrase !== request.networkPassphrase) changes.push('network')
+  if (live.publicKey !== request.publicKey) changes.push('account')
+  return changes
 }

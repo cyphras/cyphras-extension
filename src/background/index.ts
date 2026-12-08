@@ -17,7 +17,7 @@ import { EVM_PROXY_BASE } from '@constants/backend'
 import { signAuthEntryXdr, signTransactionXdr, signMessageSep53 } from './signers/stellar'
 import { describeTransaction, planAuthEntry, type AuthEntryPlan } from './signers/describe'
 import { assembleTx, type SorobanSimResult } from './signers/simulation'
-import { requestChange, requestFields } from './signers/request'
+import { requestChanges, requestFields } from './signers/request'
 import { deriveAccountAddresses } from './signers/addresses'
 import { bitcoinAddressFromPublicKey, deriveBitcoinKeyFromMnemonic } from './signers/bitcoin'
 import {
@@ -259,7 +259,7 @@ async function changedSince(
 ): Promise<Record<string, string> | null> {
   const live = await getActiveNetwork()
   const session = await chrome.storage.session?.get(SESSION_KEY)
-  const change = requestChange(
+  const [change] = requestChanges(
     { networkPassphrase: network.passphrase, publicKey },
     {
       networkPassphrase: live.passphrase,

@@ -214,12 +214,30 @@ export function SubCallRows({
   )
 }
 
-/** Shown when the wallet's network or account is no longer the one the request was made on. */
-export function RequestChangedBox({ change }: { change: 'network' | 'account' }) {
+/** The notices for a wallet that is no longer on the request's network or account. */
+export function RequestChangedBoxes({
+  changes,
+  requestNetwork,
+  activeNetwork,
+}: {
+  changes: ('network' | 'account')[]
+  requestNetwork: string
+  activeNetwork: string
+}) {
   return (
-    <WarningBox
-      title={change === 'network' ? 'The wallet network changed' : 'The wallet account changed'}
-      body="This request was made for a different network or account than the wallet uses now, so it cannot be signed. Reject it and try again from the site."
-    />
+    <>
+      {changes.includes('network') && (
+        <WarningBox
+          title="The network changed"
+          body={`This request is for ${requestNetwork}, but Cyphras is now on ${activeNetwork}. It cannot be signed. Reject it and send the request again from the site.`}
+        />
+      )}
+      {changes.includes('account') && (
+        <WarningBox
+          title="The account changed"
+          body="This request was made for a different account than the one now active in Cyphras. It cannot be signed. Reject it and send the request again from the site."
+        />
+      )}
+    </>
   )
 }

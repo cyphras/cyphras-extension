@@ -9,7 +9,7 @@ import {
   type AuthEntryPlan,
   type AuthSummary,
 } from '@bg/signers/describe'
-import { requestChange, requestContextOf, type RequestContext } from '@bg/signers/request'
+import { requestChanges, requestContextOf, type RequestContext } from '@bg/signers/request'
 import { APPROVAL_PAYLOAD_STORAGE_KEY } from '@constants/external'
 import { useLivePublicKey } from './_request'
 import { ApprovalShell, ActionHeader, InfoCard, InfoRow, TrustNote, AddressChip } from './_shell'
@@ -18,7 +18,7 @@ import {
   CreateRows,
   CredentialWords,
   NameValue,
-  RequestChangedBox,
+  RequestChangedBoxes,
   SignerRows,
   SubCallRows,
   TokenRows,
@@ -54,6 +54,7 @@ export default function SignAuthEntry() {
     request ? { id: request.networkId, name: request.networkName } : undefined
   )
   const { activeNetwork, loading: networkLoading } = useNetwork()
+  const liveChain = useStellarChain()
   const livePublicKey = useLivePublicKey()
   const nativeContract = useMemo(
     () => (request ? Asset.native().contractId(request.networkPassphrase) : ''),
@@ -115,13 +116,14 @@ export default function SignAuthEntry() {
   const summary = decoded?.summary
   const self = request?.publicKey
   const contextKnown = !networkLoading && livePublicKey !== undefined
-  const change =
-    request && contextKnown
-      ? requestChange(request, {
+  // Locked or no account: disabled as for no wallet, without a change notice.
+  const changes =
+    request && contextKnown && livePublicKey
+      ? requestChanges(request, {
           networkPassphrase: activeNetwork.passphrase,
           publicKey: livePublicKey,
         })
-      : null
+      : []
 
   return (
     <ApprovalShell
@@ -131,7 +133,8 @@ export default function SignAuthEntry() {
         label: 'Authorize',
         loadingLabel: 'Authorizing...',
         onClick: () => respond(true),
-        disabled: !plan?.signable || !contextKnown || change !== null || loading,
+        disabled:
+          !plan?.signable || !contextKnown || !livePublicKey || changes.length > 0 || loading,
       }}
       secondary={{ label: 'Reject', onClick: () => respond(false) }}
     >
@@ -141,7 +144,11 @@ export default function SignAuthEntry() {
         subtitle="This site wants you to authorize a Soroban contract call"
       />
 
-      {change && <RequestChangedBox change={change} />}
+      <RequestChangedBoxes
+        changes={changes}
+        requestNetwork={stellarChain.name}
+        activeNetwork={liveChain.name}
+      />
       {view.state === 'undecodable' && (
         <WarningBox
           title="This request cannot be read"
