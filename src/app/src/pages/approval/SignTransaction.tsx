@@ -9,8 +9,15 @@ import {
   type TxSummary,
 } from '@bg/signers/describe'
 import {
+  memoDestinations,
+  memoVerdict,
+  parseMemoStatuses,
+  type MemoVerdict,
+} from '@bg/signers/memo'
+import {
   CannotShowCard,
   ClassicCard,
+  MemoRows,
   OperationWarnings,
   RowValueView,
   SourceRows,
@@ -35,7 +42,7 @@ import { useStellarChain } from '@/hooks/useStellarChain'
 
 type View =
   | { state: 'loading' }
-  | { state: 'ready'; summary: TxSummary; request: RequestContext }
+  | { state: 'ready'; summary: TxSummary; request: RequestContext; memo: MemoVerdict }
   | { state: 'undecodable' }
 
 const ACTIONS: Record<InvokeSummary['action'], string> = {
@@ -160,7 +167,13 @@ export default function SignTransaction() {
       const context = requestContextOf(payload)
       try {
         if (!context) throw new Error('The request names no network or account')
-        setView({ state: 'ready', summary: describeTransaction(xdrValue), request: context })
+        const summary = describeTransaction(xdrValue)
+        // The signer refuses on this same verdict over the lookup the worker stored.
+        const memo = memoVerdict(
+          memoDestinations(xdrValue, context.publicKey),
+          parseMemoStatuses(payload.memoStatuses)
+        )
+        setView({ state: 'ready', summary, request: context, memo })
       } catch {
         setView({ state: 'undecodable' })
       }
@@ -187,6 +200,7 @@ export default function SignTransaction() {
   }
 
   const summary = view.state === 'ready' ? view.summary : null
+  const memo = view.state === 'ready' ? view.memo : null
   const self = request?.publicKey
   const contextKnown = !networkLoading && livePublicKey !== undefined
   // Locked or no account: disabled as for no wallet, without a change notice.
@@ -212,7 +226,8 @@ export default function SignTransaction() {
           !contextKnown ||
           !livePublicKey ||
           changes.length > 0 ||
-          loading,
+          loading ||
+          (memo?.required.length ?? 0) > 0,
       }}
       secondary={{ label: 'Reject', onClick: handleReject }}
     >
@@ -233,7 +248,9 @@ export default function SignTransaction() {
           body="Cyphras could not decode this transaction, so it cannot be signed. Reject it and try again from the site."
         />
       )}
-      {summary && <OperationWarnings operations={summary.operations} self={self} />}
+      {summary && (
+        <OperationWarnings operations={summary.operations} self={self} memo={memo ?? undefined} />
+      )}
 
       <InfoCard>
         {request && (
@@ -256,6 +273,7 @@ export default function SignTransaction() {
             <RowValueView value={summary.memo} self={self} />
           </InfoRow>
         )}
+        {memo && <MemoRows memo={memo} />}
         {summary && (
           <InfoRow label="Network fee">
             <span className="text-sm font-medium text-foreground">

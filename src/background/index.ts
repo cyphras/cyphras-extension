@@ -23,6 +23,8 @@ import {
 } from './signers/describe'
 import { assembleTx, type SorobanSimResult } from './signers/simulation'
 import { requestChanges, requestFields } from './signers/request'
+import { memoDestinations, memoVerdict } from './signers/memo'
+import { lookupMemoStatuses } from './memoLookup'
 import { deriveAccountAddresses } from './signers/addresses'
 import { bitcoinAddressFromPublicKey, deriveBitcoinKeyFromMnemonic } from './signers/bitcoin'
 import {
@@ -290,6 +292,12 @@ async function changedSince(
 const UNDECODABLE_TRANSACTION = {
   code: 'INVALID_PARAMS',
   message: 'Transaction could not be decoded',
+}
+
+// The approval page disables Sign on the same memoVerdict; this refusal backs that up.
+const MEMO_REQUIRED = {
+  code: 'INVALID_PARAMS',
+  message: 'The receiving account requires a memo',
 }
 
 function isDescribable(txXdr: string): boolean {
@@ -1337,12 +1345,16 @@ async function handleExternalRequest(
         const activeNetwork = await getActiveNetwork()
         if (rejectForeignNetwork(payload, activeNetwork.passphrase, sendResponse)) return
         const networkPassphrase = activeNetwork.passphrase
+        const txMemoTargets = memoDestinations(xdr, txPubkey)
+        const txMemo =
+          txMemoTargets.length > 0 ? await lookupMemoStatuses(activeNetwork, txMemoTargets) : {}
 
         // Store full XDR in session storage - approval window reads from there (no truncation)
         await storeApprovalPayload(id, {
           xdr,
           origin,
           ...requestFields(activeNetwork, txPubkey),
+          ...(txMemoTargets.length > 0 ? { memoStatuses: JSON.stringify(txMemo) } : {}),
         })
         const txParams = new URLSearchParams({ id, origin })
         const txApproved = await waitForApproval(id, `/sign-transaction?${txParams}`)
@@ -1356,6 +1368,10 @@ async function handleExternalRequest(
         const txChange = await changedSince(activeNetwork, txPubkey)
         if (txChange) {
           sendResponse({ error: txChange })
+          return
+        }
+        if (memoVerdict(txMemoTargets, txMemo).required.length > 0) {
+          sendResponse({ error: MEMO_REQUIRED })
           return
         }
 
@@ -1494,11 +1510,15 @@ async function handleExternalRequest(
         const activeNetwork = await getActiveNetwork()
         if (rejectForeignNetwork(payload, activeNetwork.passphrase, sendResponse)) return
         const sasPassphrase = activeNetwork.passphrase
+        const sasMemoTargets = memoDestinations(sasXdr, sasPubkey)
+        const sasMemo =
+          sasMemoTargets.length > 0 ? await lookupMemoStatuses(activeNetwork, sasMemoTargets) : {}
 
         await storeApprovalPayload(id, {
           xdr: sasXdr,
           origin,
           ...requestFields(activeNetwork, sasPubkey),
+          ...(sasMemoTargets.length > 0 ? { memoStatuses: JSON.stringify(sasMemo) } : {}),
         })
         const sasParams = new URLSearchParams({ id, origin })
         const sasApproved = await waitForApproval(id, `/sign-transaction?${sasParams}`)
@@ -1511,6 +1531,10 @@ async function handleExternalRequest(
         const sasChange = await changedSince(activeNetwork, sasPubkey)
         if (sasChange) {
           sendResponse({ error: sasChange })
+          return
+        }
+        if (memoVerdict(sasMemoTargets, sasMemo).required.length > 0) {
+          sendResponse({ error: MEMO_REQUIRED })
           return
         }
 

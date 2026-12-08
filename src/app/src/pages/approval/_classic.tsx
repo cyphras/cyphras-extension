@@ -1,6 +1,7 @@
 import type { ClassicSummary, RowValue } from '@bg/signers/classic'
 import type { OperationSummary } from '@bg/signers/describe'
-import { InfoCard, InfoRow } from './_shell'
+import type { MemoVerdict } from '@bg/signers/memo'
+import { AddressChip, InfoCard, InfoRow } from './_shell'
 import { AddressValue, HexValue, WarningBox } from './_auth'
 
 const TEXT = 'text-sm font-medium text-foreground'
@@ -97,13 +98,18 @@ const CONTROL_BOXES: { kind: string; title: string; body: string }[] = [
   },
 ]
 
-/** The cannot-be-shown notice, then one notice per control warning kind, each naming its operations. */
+/**
+ * The cannot-be-shown notice, the memo notices, then one notice per control warning kind, each
+ * naming its operations.
+ */
 export function OperationWarnings({
   operations,
   self,
+  memo,
 }: {
   operations: OperationSummary[]
   self?: string
+  memo?: MemoVerdict
 }) {
   const unshown = operations.flatMap((op, i) => (op.unrenderable ? [i + 1] : []))
   const byKind = new Map<string, number[]>()
@@ -129,11 +135,45 @@ export function OperationWarnings({
           body={`Cyphras cannot show ${operationNumbers(unshown)} of this transaction, so it cannot be signed. Reject it and try again from the site.`}
         />
       )}
+      {memo && memo.required.length > 0 && (
+        <WarningBox
+          title="This account needs a memo"
+          body={
+            memo.required.length === 1
+              ? 'The receiving account asks for a memo and this transaction has none, so it cannot be signed. Reject it and ask the site to add the memo.'
+              : 'Some receiving accounts ask for a memo and this transaction has none, so it cannot be signed. Reject it and ask the site to add the memo.'
+          }
+        />
+      )}
+      {memo && memo.unknown.length > 0 && (
+        <WarningBox
+          title="Memo not checked"
+          body="Cyphras could not check whether the receiving account needs a memo. If you are sending to an exchange and no memo is shown above, reject this and ask the site to add one."
+        />
+      )}
       {CONTROL_BOXES.filter(({ kind }) => byKind.has(kind)).map(({ kind, title, body }) => {
         const numbers = byKind.get(kind) as number[]
         const see = operationNumbers(numbers)
         return <WarningBox key={kind} title={title} body={`${body} See ${see}.`} />
       })}
+    </>
+  )
+}
+
+/** Rows naming every destination that asks for a memo, then every one that could not be checked. */
+export function MemoRows({ memo }: { memo: MemoVerdict }) {
+  return (
+    <>
+      {memo.required.map((address) => (
+        <InfoRow key={`required ${address}`} label="Memo required by">
+          <AddressChip publicKey={address} full />
+        </InfoRow>
+      ))}
+      {memo.unknown.map((address) => (
+        <InfoRow key={`unknown ${address}`} label="Memo not checked for">
+          <AddressChip publicKey={address} full />
+        </InfoRow>
+      ))}
     </>
   )
 }
