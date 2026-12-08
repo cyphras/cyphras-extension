@@ -9,9 +9,8 @@ const SRC_ROOT = resolve(__dirname, '..')
 const DIST = resolve(ROOT, 'dist')
 const STELLAR_SDK = resolve(ROOT, 'node_modules/@stellar/stellar-sdk')
 
-// The private payments SDK takes its stellar-base, and so its ExtData encoding, from the copy this
-// stellar-sdk build bundles. The build runs only on the exact version package.json pins, and a new
-// one must first pass the SDK's vault-fixtures test with stellar-base mapped to its browser build.
+// The private payments SDK encodes its ExtData with this stellar-sdk's XDR, so the build runs only on
+// the exact version package.json pins, the one that SDK release was tested with.
 const manifest = (dir: string) =>
   JSON.parse(readFileSync(resolve(dir, 'package.json'), 'utf8')) as {
     version: string
@@ -52,9 +51,6 @@ export default defineConfig({
     alias: [
       { find: '@constants', replacement: resolve(SRC_ROOT, 'constants') },
       { find: '@ext-types', replacement: resolve(SRC_ROOT, 'types') },
-      // The browser build of stellar-sdk bundles stellar-base and exports all of it, so the
-      // private payments SDK, whose peer dependency it is, takes that copy rather than a second.
-      { find: /^@stellar\/stellar-base$/, replacement: STELLAR_SDK },
     ],
   },
 })

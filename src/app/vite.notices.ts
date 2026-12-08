@@ -8,7 +8,7 @@ const NOTICES = 'THIRD-PARTY-NOTICES.txt'
 
 // Packages whose bundled file is a pre-built bundle that inlines its dependencies and ships no
 // source map naming them, so each is listed with everything it depends on.
-const PREBUILT = ['@stellar/stellar-sdk', 'snarkjs', 'ffjavascript']
+const PREBUILT = ['snarkjs', 'ffjavascript']
 
 // Third-party files this repository carries itself.
 const VENDORED: {
@@ -79,9 +79,9 @@ extension as distributed is therefore conveyed under GPL-3.0, whose full text en
 complete corresponding source is https://github.com/cyphras/cyphras-extension at the tag of the
 release.
 
-The build writes this file from the modules and files it ships. @stellar/stellar-sdk, snarkjs and
-ffjavascript ship pre-built bundles that include their dependencies without naming them, so every
-dependency they install is listed, including some their bundles leave out.`
+The build writes this file from the modules and files it ships. snarkjs and ffjavascript ship
+pre-built bundles that include their dependencies without naming them, so every dependency they
+install is listed, including some their bundles leave out.`
 
 const rel = (file: string) => relative(ROOT, file).split(sep).join('/')
 
