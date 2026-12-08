@@ -92,11 +92,7 @@ function CodeValue({ call }: { call: Extract<CallNode, { kind: 'create' }> }) {
       </span>
     )
   }
-  return (
-    <span className={TEXT}>
-      {'stellarAsset' in call.code ? 'Stellar asset contract' : 'Could not be read'}
-    </span>
-  )
+  return <span className={TEXT}>Stellar asset contract</span>
 }
 
 /** Deployer and code rows of a create contract call. */

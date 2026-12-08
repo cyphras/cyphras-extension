@@ -4,7 +4,14 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { Networks, xdr } from '@stellar/stellar-sdk'
+import {
+  Account,
+  Address,
+  Networks,
+  Operation,
+  TransactionBuilder,
+  xdr,
+} from '@stellar/stellar-sdk'
 import { resolveSources } from './support/sources.mjs'
 import { MUXED, OTHER, SECRET, THIRD, WALLET, authEntry, invokeEnvelope } from './support/auth.mjs'
 
@@ -94,4 +101,59 @@ test('the signer runs the page checks before it signs', () => {
   ]) {
     assert.ok(source(`../src/app/src/pages/approval/${page}`).includes(check), page)
   }
+})
+
+// constructed: contract creation from an external code reference, which the page cannot show
+function externalRefCreate() {
+  return new xdr.CreateContractArgsV2({
+    contractIdPreimage: xdr.ContractIdPreimage.contractIdPreimageFromAddress(
+      new xdr.ContractIdPreimageFromAddress({
+        address: new Address(WALLET).toScAddress(),
+        salt: Buffer.alloc(32, 1),
+      })
+    ),
+    executable: xdr.ContractExecutable.contractExecutableExternalRef(
+      new xdr.ContractExecutableExternalRef({
+        executableOwner: new Address(OTHER).toScAddress(),
+        tag: 'v1',
+      })
+    ),
+    constructorArgs: [],
+  })
+}
+
+test('creation from an external code reference is refused by page and signer alike', async () => {
+  const invoke = new xdr.SorobanAuthorizedInvocation({
+    function:
+      xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeCreateContractV2HostFn(
+        externalRefCreate()
+      ),
+    subInvocations: [],
+  })
+  const entryXdr = authEntry({ type: 'addressV2', invoke }).toXDR('base64')
+  assert.throws(() => planAuthEntry(entryXdr, WALLET, Networks.TESTNET))
+  assert.equal(await succeeds(() => signAuthEntryXdr(entryXdr, Networks.TESTNET, SECRET)), false)
+
+  const nested = authEntry({ type: 'address' })
+  nested.rootInvocation().subInvocations([invoke])
+  const txXdr = invokeEnvelope({ auth: [nested] })
+  assert.throws(() => describeTransaction(txXdr))
+  assert.equal(await succeeds(() => signTransactionXdr(txXdr, Networks.TESTNET, SECRET)), false)
+
+  const createOp = new TransactionBuilder(new Account(WALLET, '41'), {
+    fee: '100',
+    networkPassphrase: Networks.TESTNET,
+    timebounds: { minTime: 0, maxTime: 0 },
+  })
+    .addOperation(
+      Operation.invokeHostFunction({
+        func: xdr.HostFunction.hostFunctionTypeCreateContractV2(externalRefCreate()),
+        auth: [],
+      })
+    )
+    .build()
+    .toEnvelope()
+    .toXDR('base64')
+  assert.throws(() => describeTransaction(createOp))
+  assert.equal(await succeeds(() => signTransactionXdr(createOp, Networks.TESTNET, SECRET)), false)
 })

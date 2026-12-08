@@ -22,7 +22,7 @@ export type TokenCall =
   | { name: 'approve'; from: string; spender: string; amount: string; liveUntil: number }
   | { name: 'burn'; from: string; amount: string }
 
-export type ContractCode = { wasmHash: string } | { stellarAsset: true } | { unknown: true }
+export type ContractCode = { wasmHash: string } | { stellarAsset: true }
 
 export type CallNode =
   | {
@@ -218,13 +218,19 @@ function contractCall(args: xdr.InvokeContractArgs): CallNode {
 function createCall(args: xdr.CreateContractArgs | xdr.CreateContractArgsV2): CallNode {
   const preimage = args.contractIdPreimage()
   const executable = args.executable()
-  const code: ContractCode =
-    executable.switch().value === xdr.ContractExecutableType.contractExecutableWasm().value
-      ? { wasmHash: Buffer.from(executable.wasmHash()).toString('hex') }
-      : executable.switch().value ===
-          xdr.ContractExecutableType.contractExecutableStellarAsset().value
-        ? { stellarAsset: true }
-        : { unknown: true }
+  let code: ContractCode
+  switch (executable.switch().value) {
+    case xdr.ContractExecutableType.contractExecutableWasm().value:
+      code = { wasmHash: Buffer.from(executable.wasmHash()).toString('hex') }
+      break
+    case xdr.ContractExecutableType.contractExecutableStellarAsset().value:
+      code = { stellarAsset: true }
+      break
+    default:
+      // The page has no way to show other code (an external reference), so the request is
+      // refused as unreadable rather than signed with the code unseen.
+      throw new Error('Contract code the approval page cannot show')
+  }
   return {
     kind: 'create',
     deployer:
