@@ -25,10 +25,7 @@ export function priceKey(asset: PriceAsset): string {
   return asset.issuer ? `${code}-${asset.issuer.toUpperCase()}` : code
 }
 
-export async function fetchPrices(
-  assets: PriceAsset[],
-  network?: string
-): Promise<PricesResponse> {
+export async function fetchPrices(assets: PriceAsset[], network?: string): Promise<PricesResponse> {
   const wanted = assets.filter((a) => a.code)
   if (wanted.length === 0) return { prices: {}, changes_24h: {}, verified: {} }
 
