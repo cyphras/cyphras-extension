@@ -1,10 +1,21 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useWallet } from '@/context/WalletContext'
+import { useNetwork } from '@/context/NetworkContext'
+import { Asset } from '@stellar/stellar-sdk'
 import { PenLine, ChevronDown, ChevronUp, Copy, Check } from 'lucide-react'
 import { describeTransaction, type InvokeSummary, type TxSummary } from '@bg/signers/describe'
 import { APPROVAL_PAYLOAD_STORAGE_KEY } from '@constants/external'
 import { ApprovalShell, ActionHeader, InfoCard, InfoRow, TrustNote, AddressChip } from './_shell'
-import { AddressValue, CredentialWords, NameValue, SignerRows, WarningBox } from './_auth'
+import {
+  AddressValue,
+  CreateRows,
+  CredentialWords,
+  NameValue,
+  SignerRows,
+  SubCallRows,
+  TokenRows,
+  WarningBox,
+} from './_auth'
 import { NetworkValue } from '@/components/TxDetailParts'
 import { useStellarChain } from '@/hooks/useStellarChain'
 
@@ -21,7 +32,15 @@ function stroopsToXlm(stroops: string): string {
   return `${value / 10_000_000n}.${(value % 10_000_000n).toString().padStart(7, '0')}`
 }
 
-function InvokeCard({ invoke, self }: { invoke: InvokeSummary; self?: string }) {
+function InvokeCard({
+  invoke,
+  self,
+  nativeContract,
+}: {
+  invoke: InvokeSummary
+  self?: string
+  nativeContract: string
+}) {
   return (
     <InfoCard>
       <InfoRow label="Action">
@@ -53,6 +72,19 @@ function InvokeCard({ invoke, self }: { invoke: InvokeSummary; self?: string }) 
               <NameValue name={auth.rootFunction} />
             </InfoRow>
           )}
+          {auth.root.kind === 'call' && (
+            <TokenRows call={auth.root} self={self} nativeContract={nativeContract} />
+          )}
+          {auth.root.kind === 'create' &&
+            JSON.stringify(auth.root) !== JSON.stringify(invoke.create) && (
+              <>
+                <InfoRow label="Action">
+                  <span className="text-sm font-medium text-foreground">Create contract</span>
+                </InfoRow>
+                <CreateRows call={auth.root} self={self} />
+              </>
+            )}
+          <SubCallRows auth={auth} self={self} nativeContract={nativeContract} />
         </div>
       ))}
       {invoke.auth.length === 0 && (
@@ -67,6 +99,11 @@ function InvokeCard({ invoke, self }: { invoke: InvokeSummary; self?: string }) 
 export default function SignTransaction() {
   const { status } = useWallet()
   const stellarChain = useStellarChain()
+  const { activeNetwork } = useNetwork()
+  const nativeContract = useMemo(
+    () => Asset.native().contractId(activeNetwork.passphrase),
+    [activeNetwork.passphrase]
+  )
   const [origin, setOrigin] = useState('')
   const [requestId, setRequestId] = useState('')
   const [xdr, setXdr] = useState('')
@@ -180,7 +217,10 @@ export default function SignTransaction() {
       </InfoCard>
 
       {summary?.operations.map(
-        (op, i) => op.invoke && <InvokeCard key={i} invoke={op.invoke} self={self} />
+        (op, i) =>
+          op.invoke && (
+            <InvokeCard key={i} invoke={op.invoke} self={self} nativeContract={nativeContract} />
+          )
       )}
 
       {xdr && (

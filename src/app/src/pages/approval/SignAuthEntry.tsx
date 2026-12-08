@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useWallet } from '@/context/WalletContext'
+import { useNetwork } from '@/context/NetworkContext'
 import { KeyRound, ChevronDown, ChevronUp, Copy, Check } from 'lucide-react'
+import { Asset } from '@stellar/stellar-sdk'
 import {
   decodeAuthEntry,
   describeAuthEntry,
@@ -10,7 +12,16 @@ import {
 } from '@bg/signers/describe'
 import { APPROVAL_PAYLOAD_STORAGE_KEY } from '@constants/external'
 import { ApprovalShell, ActionHeader, InfoCard, InfoRow, TrustNote, AddressChip } from './_shell'
-import { AddressValue, CredentialWords, NameValue, SignerRows, WarningBox } from './_auth'
+import {
+  AddressValue,
+  CreateRows,
+  CredentialWords,
+  NameValue,
+  SignerRows,
+  SubCallRows,
+  TokenRows,
+  WarningBox,
+} from './_auth'
 import { NetworkValue } from '@/components/TxDetailParts'
 import { useStellarChain } from '@/hooks/useStellarChain'
 
@@ -32,6 +43,11 @@ const NOT_SIGNABLE = {
 export default function SignAuthEntry() {
   const { status } = useWallet()
   const stellarChain = useStellarChain()
+  const { activeNetwork } = useNetwork()
+  const nativeContract = useMemo(
+    () => Asset.native().contractId(activeNetwork.passphrase),
+    [activeNetwork.passphrase]
+  )
   const [origin, setOrigin] = useState('')
   const [requestId, setRequestId] = useState('')
   // null until the payload is read
@@ -137,16 +153,25 @@ export default function SignAuthEntry() {
             <CredentialWords type={summary.type} />
           </InfoRow>
           <SignerRows auth={summary} self={self} />
-          {summary.rootContract && (
-            <InfoRow label="Contract">
-              <AddressValue address={summary.rootContract} self={self} />
-            </InfoRow>
+          {summary.root.kind === 'call' ? (
+            <>
+              <InfoRow label="Contract">
+                <AddressValue address={summary.root.contract} self={self} />
+              </InfoRow>
+              <InfoRow label="Function">
+                <NameValue name={summary.root.function} />
+              </InfoRow>
+              <TokenRows call={summary.root} self={self} nativeContract={nativeContract} />
+            </>
+          ) : (
+            <>
+              <InfoRow label="Action">
+                <span className="text-sm font-medium text-foreground">Create contract</span>
+              </InfoRow>
+              <CreateRows call={summary.root} self={self} />
+            </>
           )}
-          {summary.rootFunction !== undefined && (
-            <InfoRow label="Function">
-              <NameValue name={summary.rootFunction} />
-            </InfoRow>
-          )}
+          <SubCallRows auth={summary} self={self} nativeContract={nativeContract} />
           {summary.expiration !== undefined && (
             <InfoRow label="Valid until ledger">
               <span className="text-sm font-medium text-foreground">{summary.expiration}</span>
@@ -194,7 +219,7 @@ export default function SignAuthEntry() {
         </div>
       )}
 
-      <TrustNote>Authorization is scoped to this specific contract invocation only</TrustNote>
+      <TrustNote>This authorization covers every call listed here, including sub-calls</TrustNote>
     </ApprovalShell>
   )
 }

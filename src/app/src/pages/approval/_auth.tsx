@@ -1,5 +1,5 @@
 import { AlertTriangle } from 'lucide-react'
-import type { AuthSummary, CredentialType } from '@bg/signers/describe'
+import type { AuthSummary, CallNode, CredentialType } from '@bg/signers/describe'
 import { AddressChip, InfoRow } from './_shell'
 
 const CREDENTIAL_WORDS: Record<CredentialType, string> = {
@@ -55,5 +55,165 @@ export function WarningBox({ title, body }: { title: string; body: string }) {
         <p className="text-xs text-muted-foreground">{body}</p>
       </div>
     </div>
+  )
+}
+
+const TEXT = 'text-sm font-medium text-foreground'
+
+// 7 decimals for the native XLM contract only; any other token in base units, no decimals guessed.
+function Amount({ amount, xlm }: { amount: string; xlm: boolean }) {
+  if (!xlm) {
+    return (
+      <span className={TEXT}>
+        {amount} <span className="text-xs text-muted-foreground">base units</span>
+      </span>
+    )
+  }
+  const value = BigInt(amount)
+  const abs = value < 0n ? -value : value
+  const sign = value < 0n ? '-' : ''
+  return (
+    <span className={TEXT}>
+      {`${sign}${abs / 10_000_000n}.${(abs % 10_000_000n).toString().padStart(7, '0')} XLM`}
+    </span>
+  )
+}
+
+function CodeValue({ call }: { call: Extract<CallNode, { kind: 'create' }> }) {
+  if ('wasmHash' in call.code) {
+    const hash = call.code.wasmHash
+    return (
+      <span
+        title={hash}
+        aria-label={hash}
+        className="text-sm font-mono font-medium text-foreground"
+      >
+        {`${hash.slice(0, 4)}...${hash.slice(-4)}`}
+      </span>
+    )
+  }
+  return (
+    <span className={TEXT}>
+      {'stellarAsset' in call.code ? 'Stellar asset contract' : 'Could not be read'}
+    </span>
+  )
+}
+
+/** Deployer and code rows of a create contract call. */
+export function CreateRows({
+  call,
+  self,
+}: {
+  call: Extract<CallNode, { kind: 'create' }>
+  self?: string
+}) {
+  return (
+    <>
+      {call.deployer && (
+        <InfoRow label="Deployer">
+          <AddressValue address={call.deployer} self={self} />
+        </InfoRow>
+      )}
+      <InfoRow label="Contract code">
+        <CodeValue call={call} />
+      </InfoRow>
+    </>
+  )
+}
+
+/** The argument rows of a recognised token call, or one row saying its arguments do not fit. */
+export function TokenRows({
+  call,
+  self,
+  nativeContract,
+}: {
+  call: Extract<CallNode, { kind: 'call' }>
+  self?: string
+  nativeContract: string
+}) {
+  if (call.unreadable) {
+    return (
+      <InfoRow label="Details">
+        <span className={TEXT}>Could not be read</span>
+      </InfoRow>
+    )
+  }
+  const token = call.token
+  if (!token) return null
+  const xlm = call.contract === nativeContract
+  return (
+    <>
+      <InfoRow label="From">
+        <AddressValue address={token.from} self={self} />
+      </InfoRow>
+      {token.name === 'transfer' && (
+        <InfoRow label="To">
+          <AddressValue address={token.to} self={self} />
+        </InfoRow>
+      )}
+      {token.name === 'approve' && (
+        <InfoRow label="Spender">
+          <AddressValue address={token.spender} self={self} />
+        </InfoRow>
+      )}
+      <InfoRow label="Amount">
+        <Amount amount={token.amount} xlm={xlm} />
+      </InfoRow>
+      {token.name === 'approve' && (
+        <InfoRow label="Allowance until ledger">
+          <span className={TEXT}>{token.liveUntil}</span>
+        </InfoRow>
+      )}
+    </>
+  )
+}
+
+/** Every sub-call of an entry, numbered by its path, then a count of any not listed. */
+export function SubCallRows({
+  auth,
+  self,
+  nativeContract,
+}: {
+  auth: AuthSummary
+  self?: string
+  nativeContract: string
+}) {
+  return (
+    <>
+      {auth.subCalls.map(({ path, call }) => {
+        const label = `Sub-call ${path.join('.')}`
+        return (
+          <div key={label} role="group" aria-label={label} className="divide-y divide-border">
+            {call.kind === 'call' ? (
+              <>
+                <InfoRow label={label}>
+                  <AddressValue address={call.contract} self={self} />
+                </InfoRow>
+                <InfoRow label="Function">
+                  <NameValue name={call.function} />
+                </InfoRow>
+                <TokenRows call={call} self={self} nativeContract={nativeContract} />
+              </>
+            ) : (
+              <>
+                <InfoRow label={label}>
+                  <span className={TEXT}>Create contract</span>
+                </InfoRow>
+                <CreateRows call={call} self={self} />
+              </>
+            )}
+          </div>
+        )
+      })}
+      {auth.moreCalls > 0 && (
+        <InfoRow label="More calls">
+          <span className={TEXT}>
+            {auth.moreCalls === 1
+              ? '1 more call is not listed. See the XDR below.'
+              : `${auth.moreCalls} more calls are not listed. See the XDR below.`}
+          </span>
+        </InfoRow>
+      )}
+    </>
   )
 }
