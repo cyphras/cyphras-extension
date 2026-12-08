@@ -1,5 +1,11 @@
 import { Keypair, TransactionBuilder, authorizeEntry, hash } from '@stellar/stellar-sdk'
-import { addressNodes, decodeAuthEntry, describeTransaction, planAuthEntry } from './describe'
+import {
+  addressNodes,
+  decodeAuthEntry,
+  describeTransaction,
+  isShowable,
+  planAuthEntry,
+} from './describe'
 
 // Per-family signing boundary: code that turns key material into signatures
 // lives here, so adding a chain family means adding a signer module instead
@@ -8,7 +14,7 @@ import { addressNodes, decodeAuthEntry, describeTransaction, planAuthEntry } fro
 // Signs only what the approval page could show: the same exact decode runs first, so a request
 // that reaches the signer without passing the page is refused just the same.
 export function signTransactionXdr(xdr: string, networkPassphrase: string, secret: string): string {
-  describeTransaction(xdr)
+  if (!isShowable(describeTransaction(xdr))) throw new Error('An operation cannot be shown')
   const tx = TransactionBuilder.fromXDR(xdr, networkPassphrase)
   tx.sign(Keypair.fromSecret(secret))
   return tx.toEnvelope().toXDR('base64')

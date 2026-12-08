@@ -15,7 +15,12 @@ import { getCuratedEvmTokens } from './evmAssets'
 import type { ChainBalance, ChainActivity } from '@ext-types/index'
 import { EVM_PROXY_BASE } from '@constants/backend'
 import { signAuthEntryXdr, signTransactionXdr, signMessageSep53 } from './signers/stellar'
-import { describeTransaction, planAuthEntry, type AuthEntryPlan } from './signers/describe'
+import {
+  describeTransaction,
+  isShowable,
+  planAuthEntry,
+  type AuthEntryPlan,
+} from './signers/describe'
 import { assembleTx, type SorobanSimResult } from './signers/simulation'
 import { requestChanges, requestFields } from './signers/request'
 import { deriveAccountAddresses } from './signers/addresses'
@@ -289,8 +294,7 @@ const UNDECODABLE_TRANSACTION = {
 
 function isDescribable(txXdr: string): boolean {
   try {
-    describeTransaction(txXdr)
-    return true
+    return isShowable(describeTransaction(txXdr))
   } catch {
     return false
   }

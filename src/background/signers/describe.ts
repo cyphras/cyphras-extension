@@ -4,11 +4,13 @@ import {
   Networks,
   TransactionBuilder,
   buildAuthorizationEntryPreimage,
+  StrKey,
   encodeMuxedAccountToAddress,
   hash,
   scValToBigInt,
   xdr,
 } from '@stellar/stellar-sdk'
+import { describeClassic, type ClassicSummary, type RowValue } from './classic'
 import { encodeMuxedContract } from './strkey'
 
 export type CredentialType = 'sourceAccount' | 'address' | 'addressV2' | 'addressWithDelegates'
@@ -69,14 +71,34 @@ export interface InvokeSummary {
 
 export interface OperationSummary {
   type: string
+  // The operation's own source account; absent when it acts on the transaction source.
+  source?: string
   invoke?: InvokeSummary
+  classic?: ClassicSummary
+  // Set when this page has no exact words for some part of the operation; nothing is signed then.
+  unrenderable?: true
 }
 
 export interface TxSummary {
   // In stroops; for a fee bump, the outer fee.
   fee: string
   feeSource?: string
+  // For a fee bump, the inner transaction's source.
+  source: string
+  memo?: RowValue
   operations: OperationSummary[]
+}
+
+/** Whether every operation can be shown; the page and the signer both require it. */
+export function isShowable(summary: TxSummary): boolean {
+  return summary.operations.every((op) => !op.unrenderable)
+}
+
+// Contract symbols are [A-Za-z0-9_] up to 32 characters; anything else could look like another name.
+function functionName(args: xdr.InvokeContractArgs): string {
+  const name = args.functionName().toString()
+  if (!/^[A-Za-z0-9_]{1,32}$/.test(name)) throw new Error('Not a contract function name')
+  return name
 }
 
 /**
@@ -208,7 +230,7 @@ function tokenCall(name: string, args: xdr.ScVal[]): TokenCall | 'unreadable' | 
 }
 
 function contractCall(args: xdr.InvokeContractArgs): CallNode {
-  const fn = args.functionName().toString()
+  const fn = functionName(args)
   const token = tokenCall(fn, args.args())
   return {
     kind: 'call',
@@ -307,11 +329,20 @@ export function decodeAuthEntry(base64: string): xdr.SorobanAuthorizationEntry {
   return decodeExact(base64, (bytes) => xdr.SorobanAuthorizationEntry.fromXDR(bytes))
 }
 
-function describeOperation(op: xdr.Operation): OperationSummary {
+function describeOperation(op: xdr.Operation, txSource: string): OperationSummary {
   const body = op.body()
   const type = body.switch().name
-  if (body.switch().value !== xdr.OperationType.invokeHostFunction().value) return { type }
-  const invoke = body.invokeHostFunctionOp()
+  const own = op.sourceAccount()
+  const source = own ? encodeMuxedAccountToAddress(own) : undefined
+  if (body.switch().value !== xdr.OperationType.invokeHostFunction().value) {
+    const classic = describeClassic(op, source ?? txSource)
+    return classic ? { type, source, classic } : { type, source, unrenderable: true }
+  }
+  return { source, ...describeInvoke(body.invokeHostFunctionOp()) }
+}
+
+function describeInvoke(invoke: xdr.InvokeHostFunctionOp): OperationSummary {
+  const type = 'invokeHostFunction'
   const fn = invoke.hostFunction()
   const auth = invoke.auth().map(describeAuthEntry)
   switch (fn.switch().value) {
@@ -322,7 +353,7 @@ function describeOperation(op: xdr.Operation): OperationSummary {
         invoke: {
           action: 'call',
           contract: scAddressString(args.contractAddress()),
-          function: args.functionName().toString(),
+          function: functionName(args),
           auth,
         },
       }
@@ -342,6 +373,24 @@ function describeOperation(op: xdr.Operation): OperationSummary {
   }
 }
 
+function memoValue(memo: xdr.Memo): RowValue | undefined {
+  switch (memo.switch().value) {
+    case xdr.MemoType.memoText().value: {
+      const bytes = Buffer.from(memo.text())
+      const readable = bytes.every((b) => b >= 0x20 && b <= 0x7e)
+      return { text: readable ? bytes.toString('latin1') : 'Could not be read' }
+    }
+    case xdr.MemoType.memoId().value:
+      return { text: memo.id().toString() }
+    case xdr.MemoType.memoHash().value:
+      return { hex: Buffer.from(memo.hash()).toString('hex') }
+    case xdr.MemoType.memoReturn().value:
+      return { hex: Buffer.from(memo.retHash()).toString('hex') }
+    default:
+      return undefined
+  }
+}
+
 /**
  * What a transaction envelope asks to sign, decoded exactly as sent. Throws on anything that is
  * not one canonical envelope, so nothing is signed that the approval page could not show.
@@ -351,14 +400,21 @@ export function describeTransaction(base64: string): TxSummary {
   // The signer signs through the SDK's transaction model, so whatever that model refuses (an asset
   // code the network rejects, say) is refused here too. The passphrase only feeds the hash.
   TransactionBuilder.fromXDR(envelope, Networks.PUBLIC)
+  const body = (source: string, memo: xdr.Memo, operations: xdr.Operation[]) => ({
+    source,
+    memo: memoValue(memo),
+    operations: operations.map((op) => describeOperation(op, source)),
+  })
   switch (envelope.switch().value) {
     case xdr.EnvelopeType.envelopeTypeTxV0().value: {
       const tx = envelope.v0().tx()
-      return { fee: String(tx.fee()), operations: tx.operations().map(describeOperation) }
+      const source = StrKey.encodeEd25519PublicKey(tx.sourceAccountEd25519())
+      return { fee: String(tx.fee()), ...body(source, tx.memo(), tx.operations()) }
     }
     case xdr.EnvelopeType.envelopeTypeTx().value: {
       const tx = envelope.v1().tx()
-      return { fee: String(tx.fee()), operations: tx.operations().map(describeOperation) }
+      const source = encodeMuxedAccountToAddress(tx.sourceAccount())
+      return { fee: String(tx.fee()), ...body(source, tx.memo(), tx.operations()) }
     }
     case xdr.EnvelopeType.envelopeTypeTxFeeBump().value: {
       const bump = envelope.feeBump().tx()
@@ -366,7 +422,11 @@ export function describeTransaction(base64: string): TxSummary {
       return {
         fee: bump.fee().toString(),
         feeSource: encodeMuxedAccountToAddress(bump.feeSource()),
-        operations: inner.operations().map(describeOperation),
+        ...body(
+          encodeMuxedAccountToAddress(inner.sourceAccount()),
+          inner.memo(),
+          inner.operations()
+        ),
       }
     }
     default:
