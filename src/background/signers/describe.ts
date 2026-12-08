@@ -3,6 +3,7 @@ import {
   Networks,
   TransactionBuilder,
   encodeMuxedAccountToAddress,
+  scValToBigInt,
   xdr,
 } from '@stellar/stellar-sdk'
 import { encodeMuxedContract } from './strkey'
@@ -15,6 +16,31 @@ export interface DelegateSummary {
   depth: number
 }
 
+// Amounts are base units as decimal strings; the page decides how to show them.
+export type TokenCall =
+  | { name: 'transfer'; from: string; to: string; amount: string }
+  | { name: 'approve'; from: string; spender: string; amount: string; liveUntil: number }
+  | { name: 'burn'; from: string; amount: string }
+
+export type ContractCode = { wasmHash: string } | { stellarAsset: true } | { unknown: true }
+
+export type CallNode =
+  | {
+      kind: 'call'
+      contract: string
+      function: string
+      token?: TokenCall
+      // A token function name whose arguments do not have the token shape.
+      unreadable?: true
+    }
+  | { kind: 'create'; deployer?: string; code: ContractCode }
+
+export interface SubCall {
+  // 1-based positions from the root: [2] is the root's second sub-call, [2, 1] its first.
+  path: number[]
+  call: CallNode
+}
+
 export interface AuthSummary {
   type: CredentialType
   // The root signer; absent when the transaction's own signature covers the entry.
@@ -23,12 +49,18 @@ export interface AuthSummary {
   expiration?: number
   rootContract?: string
   rootFunction?: string
+  root: CallNode
+  // Depth first, at most MAX_LISTED_CALLS and MAX_CALL_DEPTH deep; the rest is counted in moreCalls.
+  subCalls: SubCall[]
+  moreCalls: number
 }
 
 export interface InvokeSummary {
   action: 'call' | 'createContract' | 'uploadWasm'
   contract?: string
   function?: string
+  // The contract a create operation makes, in the same form as an authorized create call.
+  create?: CallNode
   auth: AuthSummary[]
 }
 
@@ -128,17 +160,125 @@ function credentialType(credentials: xdr.SorobanCredentials): CredentialType {
   }
 }
 
+export const MAX_CALL_DEPTH = 4
+export const MAX_LISTED_CALLS = 16
+
+function isAddress(v: xdr.ScVal): boolean {
+  return v.switch().value === xdr.ScValType.scvAddress().value
+}
+
+function isType(v: xdr.ScVal, type: xdr.ScValType): boolean {
+  return v.switch().value === type.value
+}
+
+// A token call is recognised by its function name and exact argument shape, never by its contract.
+function tokenCall(name: string, args: xdr.ScVal[]): TokenCall | 'unreadable' | undefined {
+  const i128 = xdr.ScValType.scvI128()
+  const amount = (v: xdr.ScVal) => scValToBigInt(v).toString()
+  const address = (v: xdr.ScVal) => scAddressString(v.address())
+  switch (name) {
+    case 'transfer':
+      return args.length === 3 && isAddress(args[0]) && isAddress(args[1]) && isType(args[2], i128)
+        ? { name, from: address(args[0]), to: address(args[1]), amount: amount(args[2]) }
+        : 'unreadable'
+    case 'approve':
+      return args.length === 4 &&
+        isAddress(args[0]) &&
+        isAddress(args[1]) &&
+        isType(args[2], i128) &&
+        isType(args[3], xdr.ScValType.scvU32())
+        ? {
+            name,
+            from: address(args[0]),
+            spender: address(args[1]),
+            amount: amount(args[2]),
+            liveUntil: args[3].u32(),
+          }
+        : 'unreadable'
+    case 'burn':
+      return args.length === 2 && isAddress(args[0]) && isType(args[1], i128)
+        ? { name, from: address(args[0]), amount: amount(args[1]) }
+        : 'unreadable'
+    default:
+      return undefined
+  }
+}
+
+function contractCall(args: xdr.InvokeContractArgs): CallNode {
+  const fn = args.functionName().toString()
+  const token = tokenCall(fn, args.args())
+  return {
+    kind: 'call',
+    contract: scAddressString(args.contractAddress()),
+    function: fn,
+    ...(token === 'unreadable' ? { unreadable: true as const } : token ? { token } : {}),
+  }
+}
+
+function createCall(args: xdr.CreateContractArgs | xdr.CreateContractArgsV2): CallNode {
+  const preimage = args.contractIdPreimage()
+  const executable = args.executable()
+  const code: ContractCode =
+    executable.switch().value === xdr.ContractExecutableType.contractExecutableWasm().value
+      ? { wasmHash: Buffer.from(executable.wasmHash()).toString('hex') }
+      : executable.switch().value ===
+          xdr.ContractExecutableType.contractExecutableStellarAsset().value
+        ? { stellarAsset: true }
+        : { unknown: true }
+  return {
+    kind: 'create',
+    deployer:
+      preimage.switch().value === xdr.ContractIdPreimageType.contractIdPreimageFromAddress().value
+        ? scAddressString(preimage.fromAddress().address())
+        : undefined,
+    code,
+  }
+}
+
+function authorizedCall(fn: xdr.SorobanAuthorizedFunction): CallNode {
+  switch (fn.switch().value) {
+    case xdr.SorobanAuthorizedFunctionType.sorobanAuthorizedFunctionTypeContractFn().value:
+      return contractCall(fn.contractFn())
+    case xdr.SorobanAuthorizedFunctionType.sorobanAuthorizedFunctionTypeCreateContractHostFn()
+      .value:
+      return createCall(fn.createContractHostFn())
+    default:
+      return createCall(fn.createContractV2HostFn())
+  }
+}
+
+function countCalls(invocations: xdr.SorobanAuthorizedInvocation[]): number {
+  return invocations.reduce((n, inv) => n + 1 + countCalls(inv.subInvocations()), 0)
+}
+
+// Every call the signature authorizes is either listed or counted in moreCalls.
+function callTree(root: xdr.SorobanAuthorizedInvocation): {
+  subCalls: SubCall[]
+  moreCalls: number
+} {
+  const subCalls: SubCall[] = []
+  let moreCalls = 0
+  const walk = (invocations: xdr.SorobanAuthorizedInvocation[], path: number[]) => {
+    invocations.forEach((inv, i) => {
+      const at = [...path, i + 1]
+      if (at.length > MAX_CALL_DEPTH || subCalls.length >= MAX_LISTED_CALLS) {
+        moreCalls += 1 + countCalls(inv.subInvocations())
+        return
+      }
+      subCalls.push({ path: at, call: authorizedCall(inv.function()) })
+      walk(inv.subInvocations(), at)
+    })
+  }
+  walk(root.subInvocations(), [])
+  return { subCalls, moreCalls }
+}
+
 export function describeAuthEntry(entry: xdr.SorobanAuthorizationEntry): AuthSummary {
   const credentials = entry.credentials()
   const type = credentialType(credentials)
   const nodes = addressNodes(credentials)
   const root = rootCredentials(credentials)
-  const fn = entry.rootInvocation().function()
-  const call =
-    fn.switch().value ===
-    xdr.SorobanAuthorizedFunctionType.sorobanAuthorizedFunctionTypeContractFn().value
-      ? fn.contractFn()
-      : null
+  const rootCall = authorizedCall(entry.rootInvocation().function())
   return {
     type,
     address: root ? scAddressString(root.address()) : undefined,
@@ -146,8 +286,10 @@ export function describeAuthEntry(entry: xdr.SorobanAuthorizationEntry): AuthSum
       .slice(1)
       .map(({ node, depth }) => ({ address: scAddressString(node.address()), depth })),
     expiration: root?.signatureExpirationLedger(),
-    rootContract: call ? scAddressString(call.contractAddress()) : undefined,
-    rootFunction: call ? call.functionName().toString() : undefined,
+    rootContract: rootCall.kind === 'call' ? rootCall.contract : undefined,
+    rootFunction: rootCall.kind === 'call' ? rootCall.function : undefined,
+    root: rootCall,
+    ...callTree(entry.rootInvocation()),
   }
 }
 
@@ -178,8 +320,16 @@ function describeOperation(op: xdr.Operation): OperationSummary {
     }
     case xdr.HostFunctionType.hostFunctionTypeUploadContractWasm().value:
       return { type, invoke: { action: 'uploadWasm', auth } }
+    case xdr.HostFunctionType.hostFunctionTypeCreateContract().value:
+      return {
+        type,
+        invoke: { action: 'createContract', create: createCall(fn.createContract()), auth },
+      }
     default:
-      return { type, invoke: { action: 'createContract', auth } }
+      return {
+        type,
+        invoke: { action: 'createContract', create: createCall(fn.createContractV2()), auth },
+      }
   }
 }
 
