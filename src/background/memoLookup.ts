@@ -15,6 +15,20 @@ async function seenRequired(passphrase: string): Promise<{
   return { all, seen: Array.isArray(seen) ? seen : [] }
 }
 
+// Lookups overlap, so each write merges into what is stored at that moment, one write at a time.
+let saving: Promise<void> = Promise.resolve()
+
+function remember(passphrase: string, found: string[]): Promise<void> {
+  const write = async () => {
+    const { all, seen } = await seenRequired(passphrase)
+    await chrome.storage.session.set({
+      [SEEN_KEY]: { ...all, [passphrase]: [...new Set([...seen, ...found])] },
+    })
+  }
+  saving = saving.then(write, write)
+  return saving
+}
+
 /**
  * Looks up whether each destination requires a memo on `network`, four at a time. Whatever has no
  * answer within the budget is unknown.
@@ -25,7 +39,7 @@ export async function lookupMemoStatuses(
   fetchFn: typeof fetch = fetch,
   budgetMs = BUDGET_MS
 ): Promise<Record<string, MemoStatus>> {
-  const { all, seen } = await seenRequired(network.passphrase)
+  const { seen } = await seenRequired(network.passphrase)
   const statuses: Record<string, MemoStatus> = {}
   for (const d of destinations) statuses[d] = seen.includes(d) ? 'required' : 'unknown'
   const queue = destinations.filter((d) => statuses[d] === 'unknown')
@@ -47,10 +61,6 @@ export async function lookupMemoStatuses(
 
   const result = { ...statuses }
   const found = destinations.filter((d) => result[d] === 'required' && !seen.includes(d))
-  if (found.length > 0) {
-    await chrome.storage.session.set({
-      [SEEN_KEY]: { ...all, [network.passphrase]: [...seen, ...found] },
-    })
-  }
+  if (found.length > 0) await remember(network.passphrase, found)
   return result
 }
