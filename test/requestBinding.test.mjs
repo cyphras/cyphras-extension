@@ -79,7 +79,7 @@ test('both approval pages show, plan and enable from the request, not the live w
     assert.match(text, /<RequestChangedBoxes/, page)
     assert.match(text, /<AddressChip publicKey=\{request\.publicKey\} \/>/, page)
     assert.match(text, /useStellarChain\(\s*request/, page)
-    assert.match(text, /disabled:[\s\S]{0,120}changes\.length > 0/, page)
+    assert.match(text, /disabled:[\s\S]{0,200}changes\.length > 0/, page)
   }
   const auth = source('../src/app/src/pages/approval/SignAuthEntry.tsx')
   assert.match(auth, /planAuthEntry\(entryXdr, request\.publicKey, request\.networkPassphrase\)/)

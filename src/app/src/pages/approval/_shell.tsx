@@ -103,8 +103,17 @@ export function InfoRow({ label, children }: InfoRowProps) {
   )
 }
 
-export function InfoCard({ children }: { children: React.ReactNode }) {
-  return <div className="rounded-xl bg-card divide-y divide-border overflow-hidden">{children}</div>
+// `label` makes the card a named group, read out before its rows.
+export function InfoCard({ children, label }: { children: React.ReactNode; label?: string }) {
+  return (
+    <div
+      role={label ? 'group' : undefined}
+      aria-label={label}
+      className="rounded-xl bg-card divide-y divide-border overflow-hidden"
+    >
+      {children}
+    </div>
+  )
 }
 
 export function ActionHeader({

@@ -10,8 +10,8 @@ const ITEMS: {
 }[] = [
   {
     icon: ListChecks,
-    title: 'Clearer contract requests',
-    body: 'Before you sign, see each contract, function and signer a site asks for.',
+    title: 'Clearer approvals',
+    body: 'The approval screen now shows every operation and authorization before you sign.',
   },
   {
     icon: Layers,

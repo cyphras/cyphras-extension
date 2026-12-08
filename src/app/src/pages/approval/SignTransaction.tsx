@@ -2,7 +2,19 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNetwork } from '@/context/NetworkContext'
 import { Asset } from '@stellar/stellar-sdk'
 import { PenLine, ChevronDown, ChevronUp, Copy, Check } from 'lucide-react'
-import { describeTransaction, type InvokeSummary, type TxSummary } from '@bg/signers/describe'
+import {
+  describeTransaction,
+  isShowable,
+  type InvokeSummary,
+  type TxSummary,
+} from '@bg/signers/describe'
+import {
+  CannotShowCard,
+  ClassicCard,
+  OperationWarnings,
+  RowValueView,
+  SourceRows,
+} from './_classic'
 import { requestChanges, requestContextOf, type RequestContext } from '@bg/signers/request'
 import { APPROVAL_PAYLOAD_STORAGE_KEY } from '@constants/external'
 import { useLivePublicKey } from './_request'
@@ -38,19 +50,24 @@ function stroopsToXlm(stroops: string): string {
 }
 
 function InvokeCard({
+  n,
   invoke,
+  source,
   self,
   nativeContract,
 }: {
+  n: number
   invoke: InvokeSummary
+  source: string
   self?: string
   nativeContract: string
 }) {
   return (
-    <InfoCard>
-      <InfoRow label="Action">
+    <InfoCard label={`Operation ${n}`}>
+      <InfoRow label={`Operation ${n}`}>
         <span className="text-sm font-medium text-foreground">{ACTIONS[invoke.action]}</span>
       </InfoRow>
+      <SourceRows source={source} self={self} />
       {invoke.contract && (
         <InfoRow label="Contract">
           <AddressValue address={invoke.contract} self={self} />
@@ -189,7 +206,13 @@ export default function SignTransaction() {
         label: 'Sign',
         loadingLabel: 'Signing...',
         onClick: handleSign,
-        disabled: !summary || !contextKnown || !livePublicKey || changes.length > 0 || loading,
+        disabled:
+          !summary ||
+          !isShowable(summary) ||
+          !contextKnown ||
+          !livePublicKey ||
+          changes.length > 0 ||
+          loading,
       }}
       secondary={{ label: 'Reject', onClick: handleReject }}
     >
@@ -210,6 +233,7 @@ export default function SignTransaction() {
           body="Cyphras could not decode this transaction, so it cannot be signed. Reject it and try again from the site."
         />
       )}
+      {summary && <OperationWarnings operations={summary.operations} self={self} />}
 
       <InfoCard>
         {request && (
@@ -222,6 +246,16 @@ export default function SignTransaction() {
             <NetworkValue name={stellarChain.name} icon={stellarChain.icon} />
           </span>
         </InfoRow>
+        {summary && summary.source !== self && (
+          <InfoRow label="Transaction source">
+            <AddressValue address={summary.source} self={self} />
+          </InfoRow>
+        )}
+        {summary?.memo && (
+          <InfoRow label="Memo">
+            <RowValueView value={summary.memo} self={self} />
+          </InfoRow>
+        )}
         {summary && (
           <InfoRow label="Network fee">
             <span className="text-sm font-medium text-foreground">
@@ -236,17 +270,34 @@ export default function SignTransaction() {
         )}
         {summary && (
           <InfoRow label="Operations">
-            <span className="text-sm font-medium text-foreground">{summary.operations.length}</span>
+            <span className="text-sm font-medium text-foreground">
+              {summary.operations.length > 3
+                ? `${summary.operations.length}, listed below`
+                : summary.operations.length}
+            </span>
           </InfoRow>
         )}
       </InfoCard>
 
-      {summary?.operations.map(
-        (op, i) =>
-          op.invoke && (
-            <InvokeCard key={i} invoke={op.invoke} self={self} nativeContract={nativeContract} />
+      {summary?.operations.map((op, i) => {
+        const source = op.source ?? summary.source
+        if (op.invoke) {
+          return (
+            <InvokeCard
+              key={i}
+              n={i + 1}
+              invoke={op.invoke}
+              source={source}
+              self={self}
+              nativeContract={nativeContract}
+            />
           )
-      )}
+        }
+        if (op.classic) {
+          return <ClassicCard key={i} n={i + 1} classic={op.classic} source={source} self={self} />
+        }
+        return <CannotShowCard key={i} n={i + 1} />
+      })}
 
       {xdr && (
         <div className="rounded-xl bg-card overflow-hidden">
