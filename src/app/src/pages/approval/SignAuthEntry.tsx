@@ -38,6 +38,7 @@ const NOT_SIGNABLE = {
     'This authorization is covered by the transaction itself and needs no separate signature. Reject it and check with the site.',
   noSlot: NO_PLACE,
   unsupportedSigner: NO_PLACE,
+  foreignSignature: NO_PLACE,
 }
 
 export default function SignAuthEntry() {
@@ -81,12 +82,14 @@ export default function SignAuthEntry() {
     if (entryXdr === null) return { state: 'loading' }
     try {
       const summary = describeAuthEntry(decodeAuthEntry(entryXdr))
-      const plan = status.publicKey ? planAuthEntry(entryXdr, status.publicKey) : null
+      const plan = status.publicKey
+        ? planAuthEntry(entryXdr, status.publicKey, activeNetwork.passphrase)
+        : null
       return { state: 'decoded', summary, plan }
     } catch {
       return { state: 'undecodable' }
     }
-  }, [entryXdr, status.publicKey])
+  }, [entryXdr, status.publicKey, activeNetwork.passphrase])
 
   function handleCopy() {
     navigator.clipboard.writeText(entryXdr ?? '')

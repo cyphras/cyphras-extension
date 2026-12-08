@@ -35,8 +35,10 @@ export async function signAuthEntryXdr(
   secret: string
 ): Promise<string> {
   const keypair = Keypair.fromSecret(secret)
-  const plan = planAuthEntry(entryXdr, keypair.publicKey())
+  const plan = planAuthEntry(entryXdr, keypair.publicKey(), networkPassphrase)
   if (!plan.signable) throw new Error('This entry has no signature slot for this account')
+  // The slot already holds this wallet's verified signature, so signing again changes nothing.
+  if (plan.alreadySigned) return entryXdr
   const entry = decodeAuthEntry(entryXdr)
   const expiration = plan.summary.expiration as number
   // 16.4.1 picks the preimage by credential type: the address-bound one for ADDRESS_V2 and

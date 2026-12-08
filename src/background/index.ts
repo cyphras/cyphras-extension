@@ -1638,9 +1638,13 @@ async function handleExternalRequest(
           sendResponse({ error: { code: 'INVALID_PARAMS', message: 'entryXdr is required' } })
           return
         }
+        const activeNetwork = await getActiveNetwork()
+        if (rejectForeignNetwork(payload, activeNetwork.passphrase, sendResponse)) return
+        const saePassphrase = activeNetwork.passphrase
+
         let saePlan: AuthEntryPlan
         try {
-          saePlan = planAuthEntry(entryXdr, saePubkey)
+          saePlan = planAuthEntry(entryXdr, saePubkey, saePassphrase)
         } catch {
           sendResponse({
             error: { code: 'INVALID_PARAMS', message: 'Authorization entry could not be decoded' },
@@ -1655,15 +1659,13 @@ async function handleExternalRequest(
                 covered: 'Nothing to sign in this entry',
                 noSlot: 'This entry has no single signature slot for this account',
                 unsupportedSigner: 'This entry has a signer address this wallet cannot sign with',
+                foreignSignature:
+                  'This entry already carries a signature this wallet cannot confirm',
               }[saePlan.reason],
             },
           })
           return
         }
-
-        const activeNetwork = await getActiveNetwork()
-        if (rejectForeignNetwork(payload, activeNetwork.passphrase, sendResponse)) return
-        const saePassphrase = activeNetwork.passphrase
 
         await storeApprovalPayload(id, { entryXdr, origin })
         const saeParams = new URLSearchParams({ id, origin })

@@ -7,6 +7,7 @@ import { test } from 'node:test'
 import {
   Account,
   Address,
+  Keypair,
   Networks,
   Operation,
   TransactionBuilder,
@@ -156,4 +157,101 @@ test('creation from an external code reference is refused by page and signer ali
     .toXDR('base64')
   assert.throws(() => describeTransaction(createOp))
   assert.equal(await succeeds(() => signTransactionXdr(createOp, Networks.TESTNET, SECRET)), false)
+})
+
+// Constructed: entries whose wallet slot already holds a signature.
+async function signedFor(spec, passphrase) {
+  const out = await signAuthEntryXdr(authEntry(spec).toXDR('base64'), passphrase, SECRET)
+  return xdr.SorobanAuthorizationEntry.fromXDR(out, 'base64')
+}
+
+function slotOf(entry) {
+  const c = entry.credentials()
+  if (c.switch().name === 'sorobanCredentialsAddress') return c.address()
+  if (c.switch().name === 'sorobanCredentialsAddressV2') return c.addressV2()
+  return c.addressWithDelegates().addressCredentials()
+}
+
+const SIGNED_SPECS = [
+  { type: 'address' },
+  { type: 'addressV2' },
+  { type: 'addressWithDelegates', delegates: [{ address: OTHER }] },
+]
+
+test('an entry this wallet already signed is returned unchanged', async () => {
+  for (const spec of SIGNED_SPECS) {
+    const entryXdr = (await signedFor(spec, Networks.TESTNET)).toXDR('base64')
+    const plan = planAuthEntry(entryXdr, WALLET, Networks.TESTNET)
+    assert.equal(plan.signable, true, spec.type)
+    assert.equal(plan.alreadySigned, true, spec.type)
+    assert.equal(await signAuthEntryXdr(entryXdr, Networks.TESTNET, SECRET), entryXdr)
+  }
+})
+
+test('a signature that does not verify here is refused by page and signer alike', async () => {
+  for (const spec of SIGNED_SPECS) {
+    const other = Keypair.fromRawEd25519Seed(Buffer.alloc(32, 13))
+    const cases = {
+      'another network': (await signedFor(spec, Networks.TESTNET)).toXDR('base64'),
+      tampered: await (async () => {
+        const entry = await signedFor(spec, Networks.TESTNET)
+        const field = slotOf(entry).signature().vec()[0].map()
+        const sig = Buffer.from(
+          field
+            .find((e) => e.key().sym().toString() === 'signature')
+            .val()
+            .bytes()
+        )
+        sig[0] ^= 1
+        field.find((e) => e.key().sym().toString() === 'signature').val(xdr.ScVal.scvBytes(sig))
+        return entry.toXDR('base64')
+      })(),
+      'another key': await (async () => {
+        const entry = authEntry(spec)
+        const signed = await signAuthEntryXdr(
+          authEntry({ ...spec, root: other.publicKey() }).toXDR('base64'),
+          Networks.TESTNET,
+          other.secret()
+        )
+        slotOf(entry).signature(
+          slotOf(xdr.SorobanAuthorizationEntry.fromXDR(signed, 'base64')).signature()
+        )
+        return entry.toXDR('base64')
+      })(),
+    }
+    for (const [name, entryXdr] of Object.entries(cases)) {
+      const passphrase = name === 'another network' ? Networks.PUBLIC : Networks.TESTNET
+      const plan = planAuthEntry(entryXdr, WALLET, passphrase)
+      assert.equal(plan.signable, false, `${spec.type} ${name}`)
+      assert.equal(plan.reason, 'foreignSignature', `${spec.type} ${name}`)
+      assert.equal(
+        await succeeds(() => signAuthEntryXdr(entryXdr, passphrase, SECRET)),
+        false,
+        `${spec.type} ${name}`
+      )
+    }
+  }
+})
+
+test('an empty signature vector counts as unsigned', async () => {
+  const entry = authEntry({ type: 'addressV2' })
+  slotOf(entry).signature(xdr.ScVal.scvVec([]))
+  const entryXdr = entry.toXDR('base64')
+  assert.equal(planAuthEntry(entryXdr, WALLET, Networks.TESTNET).alreadySigned, false)
+  assert.notEqual(await signAuthEntryXdr(entryXdr, Networks.TESTNET, SECRET), entryXdr)
+})
+
+test('every approval path plans with the active passphrase', () => {
+  const calls = [
+    '../src/background/index.ts',
+    '../src/background/signers/stellar.ts',
+    '../src/app/src/pages/approval/SignAuthEntry.tsx',
+  ].flatMap((path) => {
+    const text = source(path)
+    return [...text.matchAll(/planAuthEntry\(/g)]
+      .map((m) => text.slice(m.index, text.indexOf('\n', text.indexOf(')', m.index + 40))))
+      .filter((call) => !/^planAuthEntry\(\s*entryXdr: string/.test(call))
+  })
+  assert.equal(calls.length, 3)
+  for (const call of calls) assert.match(call, /[pP]assphrase\)?$/, call)
 })

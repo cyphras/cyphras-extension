@@ -1,8 +1,11 @@
 import {
   Address,
+  Keypair,
   Networks,
   TransactionBuilder,
+  buildAuthorizationEntryPreimage,
   encodeMuxedAccountToAddress,
+  hash,
   scValToBigInt,
   xdr,
 } from '@stellar/stellar-sdk'
@@ -372,31 +375,86 @@ export function describeTransaction(base64: string): TxSummary {
 }
 
 export type AuthEntryPlan =
-  | { signable: true; summary: AuthSummary; slot: number }
-  | { signable: false; summary: AuthSummary; reason: 'covered' | 'noSlot' | 'unsupportedSigner' }
+  | { signable: true; summary: AuthSummary; slot: number; alreadySigned: boolean }
+  | {
+      signable: false
+      summary: AuthSummary
+      reason: 'covered' | 'noSlot' | 'unsupportedSigner' | 'foreignSignature'
+    }
+
+// The signature a node already carries: none, the ed25519 signature bytes of this wallet in the
+// form the SDK writes, or anything else.
+function existingSignature(signature: xdr.ScVal, wallet: string): 'none' | Buffer | 'other' {
+  if (signature.switch().value === xdr.ScValType.scvVoid().value) return 'none'
+  if (signature.switch().value !== xdr.ScValType.scvVec().value) return 'other'
+  const items = signature.vec() ?? []
+  if (items.length === 0) return 'none'
+  const [item] = items
+  if (items.length !== 1 || item.switch().value !== xdr.ScValType.scvMap().value) return 'other'
+  const fields = new Map<string, xdr.ScVal>()
+  for (const e of item.map() ?? []) {
+    if (e.key().switch().value !== xdr.ScValType.scvSymbol().value) return 'other'
+    fields.set(e.key().sym().toString(), e.val())
+  }
+  const key = fields.get('public_key')
+  const sig = fields.get('signature')
+  if (
+    fields.size !== 2 ||
+    key?.switch().value !== xdr.ScValType.scvBytes().value ||
+    sig?.switch().value !== xdr.ScValType.scvBytes().value ||
+    !Buffer.from(key.bytes()).equals(Keypair.fromPublicKey(wallet).rawPublicKey())
+  ) {
+    return 'other'
+  }
+  return Buffer.from(sig.bytes())
+}
 
 /**
  * Where the wallet's signature goes in an authorization entry: slot 0 is the root signer, slot n
  * the nth delegate as describeAuthEntry lists them. An entry with delegates is signable only when
  * exactly one of its nodes is the wallet's own account and the SDK can read every node's address,
- * as signing one delegate reads them all (a W address it cannot). This is the check the signer runs
- * first, so the page and the signer refuse the same entries. Throws when the entry does not decode.
+ * as signing one delegate reads them all (a W address it cannot). A slot that already holds this
+ * wallet's valid signature for this network is signable as is (alreadySigned); any other signature
+ * there is refused. This is the check the signer runs first, so the page and the signer refuse the
+ * same entries. Every approval path passes the passphrase; without it an existing signature of this
+ * wallet is taken as is, unchecked. Throws when the entry does not decode.
  */
-export function planAuthEntry(entryXdr: string, wallet: string): AuthEntryPlan {
+export function planAuthEntry(
+  entryXdr: string,
+  wallet: string,
+  networkPassphrase?: string
+): AuthEntryPlan {
   const entry = decodeAuthEntry(entryXdr)
   const summary = describeAuthEntry(entry)
   const credentials = entry.credentials()
   if (summary.type === 'sourceAccount') return { signable: false, summary, reason: 'covered' }
-  if (summary.type !== 'addressWithDelegates') return { signable: true, summary, slot: 0 }
-  const own = new Address(wallet).toScAddress().toXDR()
-  const slots = addressNodes(credentials)
-    .map(({ node }, slot) => (node.address().toXDR().equals(own) ? slot : -1))
-    .filter((slot) => slot >= 0)
-  if (slots.length !== 1) return { signable: false, summary, reason: 'noSlot' }
-  try {
-    for (const { node } of addressNodes(credentials)) Address.fromScAddress(node.address())
-  } catch {
-    return { signable: false, summary, reason: 'unsupportedSigner' }
+  const nodes = addressNodes(credentials)
+  let slot = 0
+  if (summary.type === 'addressWithDelegates') {
+    const own = new Address(wallet).toScAddress().toXDR()
+    const slots = nodes
+      .map(({ node }, i) => (node.address().toXDR().equals(own) ? i : -1))
+      .filter((i) => i >= 0)
+    if (slots.length !== 1) return { signable: false, summary, reason: 'noSlot' }
+    try {
+      for (const { node } of nodes) Address.fromScAddress(node.address())
+    } catch {
+      return { signable: false, summary, reason: 'unsupportedSigner' }
+    }
+    slot = slots[0]
   }
-  return { signable: true, summary, slot: slots[0] }
+  const existing = existingSignature(nodes[slot].node.signature(), wallet)
+  if (existing === 'none') return { signable: true, summary, slot, alreadySigned: false }
+  if (existing === 'other') return { signable: false, summary, reason: 'foreignSignature' }
+  if (networkPassphrase !== undefined) {
+    const preimage = buildAuthorizationEntryPreimage(
+      entry,
+      summary.expiration as number,
+      networkPassphrase
+    )
+    if (!Keypair.fromPublicKey(wallet).verify(hash(preimage.toXDR()), existing)) {
+      return { signable: false, summary, reason: 'foreignSignature' }
+    }
+  }
+  return { signable: true, summary, slot, alreadySigned: true }
 }
