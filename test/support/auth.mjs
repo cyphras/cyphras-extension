@@ -12,7 +12,7 @@ import {
 } from '@stellar/stellar-sdk'
 
 // Raw ed25519 seed of 32 bytes 0x07; a test key that never held funds.
-export const SECRET = 'SADQOBYHA4DQOBYHA4DQOBYHA4DQOBYHA4DQOBYHA4DQOBYHA4DQP54X'
+export const SECRET = Keypair.fromRawEd25519Seed(Buffer.alloc(32, 7)).secret()
 export const WALLET = Keypair.fromSecret(SECRET).publicKey()
 export const OTHER = Keypair.fromRawEd25519Seed(Buffer.alloc(32, 9)).publicKey()
 export const THIRD = Keypair.fromRawEd25519Seed(Buffer.alloc(32, 11)).publicKey()

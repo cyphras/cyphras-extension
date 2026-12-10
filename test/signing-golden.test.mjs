@@ -13,7 +13,7 @@ const { signMessageSep53, signTransactionXdr } =
 const { assembleTx } = await import('../src/background/signers/simulation.ts')
 
 // Raw ed25519 seed of 32 bytes 0x07; a test key that never held funds.
-const SECRET = 'SADQOBYHA4DQOBYHA4DQOBYHA4DQOBYHA4DQOBYHA4DQOBYHA4DQP54X'
+const SECRET = Keypair.fromRawEd25519Seed(Buffer.alloc(32, 7)).secret()
 
 const SEP53 = [
   [
