@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import createStellarIdenticon from 'stellar-identicon-js'
+import { createStellarIdenticon } from '@/lib/stellarIdenticon'
 
 interface StellarAvatarProps {
   publicKey: string
@@ -12,7 +12,7 @@ export function StellarAvatar({ publicKey, size = 32, className = '' }: StellarA
     try {
       // size*7 = one canvas px per grid cell at display scale - crisp with pixelated rendering
       const res = size * 7
-      return createStellarIdenticon(publicKey, { width: res, height: res }).toDataURL()
+      return createStellarIdenticon(publicKey, res).toDataURL()
     } catch {
       return ''
     }

@@ -42,6 +42,7 @@ import {
   TxResultHero,
 } from '@/components/TxDetailParts'
 import { useStellarChain } from '@/hooks/useStellarChain'
+import { loadAccount, memoStatusOf, type AccountResponse } from '@bg/signers/memo'
 
 // Scoped per (networkId, account) so recents do not bleed across accounts or networks.
 function chainRecentsKey(networkId: string, account: string): string {
@@ -71,6 +72,8 @@ interface TxPreview {
   // The payment built into xdr: what the review shows and Confirm signs.
   payment: PaymentParams & { fee: string }
   xlmPrice: number | null
+  // The recipient's memo requirement could not be read when this payment was built.
+  memoUnchecked: boolean
 }
 
 interface HorizonTxDetails {
@@ -88,34 +91,18 @@ function stroopsToXlm(stroops: string): string {
   return (parseInt(stroops) / 10_000_000).toFixed(7)
 }
 
-async function checkMemoRequired(horizonUrl: string, destination: string): Promise<boolean> {
-  try {
-    const res = await fetch(`${horizonUrl}/accounts/${destination}`)
-    if (!res.ok) return false
-    const data = (await res.json()) as { data?: Record<string, string> }
-    const val = data.data?.['config.memo_required']
-    return val ? atob(val) === '1' : false
-  } catch {
-    return false
-  }
-}
+const MEMO_REQUIRED_ERROR = 'This account needs a memo. Add the memo the recipient gave you.'
 
-async function checkTrustline(
-  horizonUrl: string,
-  destination: string,
-  code: string,
-  issuer: string
-): Promise<boolean> {
-  try {
-    const res = await fetch(`${horizonUrl}/accounts/${destination}`)
-    if (!res.ok) return false
-    const data = (await res.json()) as {
-      balances: Array<{ asset_code?: string; asset_issuer?: string; asset_type: string }>
-    }
-    return data.balances.some((b) => b.asset_code === code && b.asset_issuer === issuer)
-  } catch {
-    return true
-  }
+// An account read that got no answer or no readable record does not block; submit reports it.
+function hasTrustline(res: AccountResponse, code: string, issuer: string): boolean {
+  if (res.status === 0) return true
+  if (res.status !== 200) return false
+  const balances = (res.body as { balances?: unknown } | undefined)?.balances
+  if (!Array.isArray(balances)) return true
+  return balances.some(
+    (b: { asset_code?: unknown; asset_issuer?: unknown } | null) =>
+      b?.asset_code === code && b?.asset_issuer === issuer
+  )
 }
 
 async function fetchFeeStats(horizonUrl: string): Promise<FeeStats> {
@@ -518,6 +505,13 @@ export default function Send() {
   const [memoRequired, setMemoRequired] = useState(false)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
+  // The recipient's account is being read for its trustline and memo requirement.
+  const [checking, setChecking] = useState(false)
+  const memoInputRef = useRef<HTMLInputElement>(null)
+  // The destination as last set, so a recipient check that returns late can tell it is stale.
+  const destinationRef = useRef(destination)
+  // The memo as last typed: Continue builds with the memo in the field when the build starts.
+  const memoRef = useRef({ memo, memoType })
   // Settings saved from the review rebuild the payment before it can be confirmed.
   const [previewing, setPreviewing] = useState(false)
   const [txHash, setTxHash] = useState('')
@@ -734,31 +728,43 @@ export default function Send() {
 
     setLoading(true)
 
-    if (!selectedAssetObj.isNative) {
-      const hasTrustline = await checkTrustline(
-        activeNetwork.horizonUrl,
-        destination,
-        selectedAssetObj.code,
-        selectedAssetObj.issuer
-      )
-      if (!hasTrustline) {
+    let memoStatus: 'required' | 'not-required' | 'unknown' | null = null
+    if (!selectedAssetObj.isNative || !memo) {
+      setChecking(true)
+      const account = await loadAccount(activeNetwork.horizonUrl, destination)
+      setChecking(false)
+      if (destinationRef.current !== destination) {
+        setLoading(false)
+        return
+      }
+      if (
+        !selectedAssetObj.isNative &&
+        !hasTrustline(account, selectedAssetObj.code, selectedAssetObj.issuer)
+      ) {
         setLoading(false)
         setError(`Destination has no trustline for ${selectedAssetObj.code}`)
         return
       }
-    }
-
-    if (!memo) {
-      const required = await checkMemoRequired(activeNetwork.horizonUrl, destination)
-      if (required) {
-        setLoading(false)
-        setMemoRequired(true)
-        setError('This account requires a memo')
-        return
-      }
+      memoStatus = memoStatusOf(account, destination)
     }
 
     const { prices } = await fetchPrices([{ code: 'XLM' }, selectedPriceAsset], activeNetwork.id)
+    const built = memoRef.current
+    if (!built.memo) {
+      // Cleared while Continue was running, after a check that was skipped for a typed memo.
+      if (memoStatus === null) {
+        setLoading(false)
+        return
+      }
+      if (memoStatus === 'required') {
+        setLoading(false)
+        setMemoRequired(true)
+        setError(MEMO_REQUIRED_ERROR)
+        memoInputRef.current?.focus()
+        return
+      }
+    }
+    const memoUnchecked = !built.memo && memoStatus === 'unknown'
     const xlmPrice = prices['XLM'] ?? null
     const assetPrice = prices[priceKey(selectedPriceAsset)] ?? null
     const amountUsd = assetPrice !== null ? formatValue(amountNum * assetPrice) : null
@@ -767,12 +773,12 @@ export default function Send() {
       amount,
       assetCode: selectedAssetObj.code,
       assetIssuer: selectedAssetObj.issuer,
-      memo: memo || undefined,
-      memoType: memo ? memoType : undefined,
+      memo: built.memo || undefined,
+      memoType: built.memo ? built.memoType : undefined,
       fee: activeFeeStroops,
       timeout: txTimeout,
     }
-    buildPreview(payment, xlmPrice, amountUsd, () => {
+    buildPreview(payment, xlmPrice, amountUsd, memoUnchecked, () => {
       setConfirmXdrOpen(false)
       setStep('confirm')
     })
@@ -782,6 +788,7 @@ export default function Send() {
     payment: TxPreview['payment'],
     xlmPrice: number | null,
     amountUsd: string | null,
+    memoUnchecked: boolean,
     onBuilt: () => void
   ) {
     const fee = stroopsToXlm(payment.fee)
@@ -806,6 +813,7 @@ export default function Send() {
           amountUsd,
           payment,
           xlmPrice,
+          memoUnchecked,
         })
         onBuilt()
       }
@@ -823,6 +831,7 @@ export default function Send() {
       { ...txPreview.payment, fee, timeout },
       txPreview.xlmPrice,
       txPreview.amountUsd,
+      txPreview.memoUnchecked,
       () => setConfirmXdrOpen(false)
     )
   }
@@ -856,6 +865,11 @@ export default function Send() {
   }
 
   const sheetOpen = step === 'confirm' || step === 'success'
+  // The sheets show the payment as built, which is what Confirm signs, not the form as it is now.
+  const reviewed = lastPreviewRef.current?.payment
+  const reviewedIcon = reviewed
+    ? balances.find((b) => b.code === reviewed.assetCode && b.issuer === reviewed.assetIssuer)?.icon
+    : undefined
   const shortDest = lastDestRef.current
     ? `${lastDestRef.current.slice(0, 4)}...${lastDestRef.current.slice(-4)}`
     : ''
@@ -865,8 +879,16 @@ export default function Send() {
     setTimeout(() => destinationInputRef.current?.focus(), 10)
   }
 
+  // A new recipient has its own memo requirement, checked again at the next Continue.
+  function changeDestination(value: string) {
+    destinationRef.current = value
+    setDestination(value)
+    setMemoRequired(false)
+    setError((current) => (current === MEMO_REQUIRED_ERROR ? '' : current))
+  }
+
   function clearDestination() {
-    setDestination('')
+    changeDestination('')
     setDestinationTouched(false)
     setDestinationFocused(true)
     setTimeout(() => destinationInputRef.current?.focus(), 10)
@@ -884,9 +906,14 @@ export default function Send() {
   }
 
   // Reset for a repeat payment but keep the recipient so a follow-up send is one step.
+  function changeMemo(value: string) {
+    memoRef.current = { ...memoRef.current, memo: value }
+    setMemo(value)
+  }
+
   function handleSendAgain() {
     setAmount('')
-    setMemo('')
+    changeMemo('')
     setTxHash('')
     setTxPreview(null)
     setSendTxDetails(null)
@@ -971,7 +998,7 @@ export default function Send() {
           onContinue={(address, family) => {
             setRecipientFamily(family)
             if (family === 'stellar') {
-              setDestination(address)
+              changeDestination(address)
               setDestinationTouched(true)
             } else {
               // Bech32 is case-insensitive; the signer and the node expect lowercase.
@@ -1124,7 +1151,7 @@ export default function Send() {
                   placeholder="G... Stellar address"
                   value={destination}
                   onChange={(e) => {
-                    setDestination(e.target.value.trim())
+                    changeDestination(e.target.value.trim())
                     if (error) setError('')
                   }}
                   onFocus={() => setDestinationFocused(true)}
@@ -1150,7 +1177,7 @@ export default function Send() {
                         onMouseDown={(e) => {
                           // Fill before the input blur hides the chips, so the click still lands.
                           e.preventDefault()
-                          setDestination(r)
+                          changeDestination(r)
                           setDestinationFocused(false)
                           setDestinationTouched(true)
                         }}
@@ -1207,13 +1234,21 @@ export default function Send() {
             <div className="rounded-xl bg-card px-4 py-3 flex flex-col gap-2">
               <div className="flex items-center justify-between">
                 <p className="text-xs text-muted-foreground">
-                  Memo{memoRequired && <span className="ml-1 text-destructive">*</span>}
+                  Memo
+                  {memoRequired && (
+                    <span className="ml-1 text-destructive" aria-hidden="true">
+                      *
+                    </span>
+                  )}
                 </p>
                 <div className="flex rounded-md overflow-hidden bg-muted text-xs">
                   {(['text', 'id'] as const).map((t) => (
                     <button
                       key={t}
-                      onClick={() => setMemoType(t)}
+                      onClick={() => {
+                        memoRef.current = { ...memoRef.current, memoType: t }
+                        setMemoType(t)
+                      }}
                       className={`cursor-pointer px-2.5 py-1 font-medium transition-colors ${memoType === t ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'}`}
                     >
                       {t === 'text' ? 'Text' : 'ID'}
@@ -1222,10 +1257,18 @@ export default function Send() {
                 </div>
               </div>
               <input
+                ref={memoInputRef}
                 type={memoType === 'id' ? 'number' : 'text'}
+                aria-label="Memo"
+                aria-required={memoRequired || undefined}
+                aria-invalid={(memoRequired && !memo) || undefined}
+                aria-describedby={error === MEMO_REQUIRED_ERROR ? 'send-form-error' : undefined}
                 placeholder={memoRequired ? 'Required for this account' : 'Optional'}
                 value={memo}
-                onChange={(e) => setMemo(e.target.value)}
+                onChange={(e) => {
+                  changeMemo(e.target.value)
+                  if (error === MEMO_REQUIRED_ERROR) setError('')
+                }}
                 maxLength={memoType === 'text' ? 28 : undefined}
                 className="bg-transparent text-sm text-foreground placeholder:text-muted-foreground outline-none w-full"
               />
@@ -1239,10 +1282,12 @@ export default function Send() {
         {/* Fixed footer: error + Continue button */}
         <div className="shrink-0 px-5 pb-5 pt-3 border-t border-border/40">
           <Reveal show={!!error && step === 'form'}>
-            <p className="text-xs text-destructive mb-3">{error}</p>
+            <p id="send-form-error" role="alert" className="text-xs text-destructive mb-3">
+              {error}
+            </p>
           </Reveal>
           <Button className="w-full" onClick={handleContinue} disabled={loading}>
-            {loading ? 'Preparing...' : 'Continue'}
+            {checking ? 'Checking recipient...' : loading ? 'Preparing...' : 'Continue'}
           </Button>
         </div>
       </div>
@@ -1286,10 +1331,10 @@ export default function Send() {
             <div className="flex-1 overflow-y-auto px-5 py-5 flex flex-col gap-4 [&>*]:shrink-0">
               <TxResultHero
                 state="success"
-                amountText={`-${amount}`}
-                code={selectedAssetObj.code}
-                issuer={selectedAssetObj.issuer || undefined}
-                icon={selectedAssetObj.icon}
+                amountText={`-${reviewed?.amount ?? ''}`}
+                code={reviewed?.assetCode ?? ''}
+                issuer={reviewed?.assetIssuer || undefined}
+                icon={reviewedIcon}
                 chainIcon={stellarChain.icon}
                 subtitle={`to ${ownLabelFor(lastDestRef.current) ?? shortDest}`}
               />
@@ -1307,9 +1352,9 @@ export default function Send() {
                       : '...'}
                   </span>
                 </DetailRow>
-                {memo && (
+                {reviewed?.memo && (
                   <DetailRow label="Memo">
-                    <span className="break-all">{memo}</span>
+                    <span className="break-all">{reviewed.memo}</span>
                   </DetailRow>
                 )}
                 <DetailRow label="Transaction">
@@ -1330,7 +1375,7 @@ export default function Send() {
                     })}
                   </DetailRow>
                 )}
-                {memo && <DetailRow label="Memo type">{memoType}</DetailRow>}
+                {reviewed?.memo && <DetailRow label="Memo type">{reviewed.memoType}</DetailRow>}
                 {sendTxDetails?.envelope_xdr && (
                   <DetailRow label="Envelope XDR">
                     <CopyValue value={sendTxDetails.envelope_xdr} />
@@ -1359,19 +1404,19 @@ export default function Send() {
             <div className="flex-1 overflow-y-auto px-5 py-4 flex flex-col gap-3 [&>*]:shrink-0">
               <div className="flex items-center gap-3 rounded-xl bg-card px-4 py-4">
                 <TokenAssetIcon
-                  code={selectedAssetObj.code}
-                  icon={selectedAssetObj.icon}
+                  code={reviewed?.assetCode ?? ''}
+                  icon={reviewedIcon}
                   chainIcons={[stellarChain.icon]}
                 />
                 <div className="min-w-0">
                   <p className="text-2xl font-bold tabular-nums text-foreground">
-                    {amount}{' '}
+                    {reviewed?.amount}{' '}
                     <span className="text-base font-medium text-muted-foreground">
-                      {selectedAssetObj.code}
+                      {reviewed?.assetCode}
                     </span>
                     <VerifiedMark
-                      code={selectedAssetObj.code}
-                      issuer={selectedAssetObj.issuer || undefined}
+                      code={reviewed?.assetCode ?? ''}
+                      issuer={reviewed?.assetIssuer || undefined}
                       className="ml-1 h-4 w-4"
                     />
                   </p>
@@ -1389,15 +1434,15 @@ export default function Send() {
                 </DetailRow>
                 <DetailRow label="To">
                   <span className="inline-flex flex-col items-end">
-                    {ownLabelFor(destination) && (
-                      <span className="font-medium">{ownLabelFor(destination)}</span>
+                    {reviewed && ownLabelFor(reviewed.destination) && (
+                      <span className="font-medium">{ownLabelFor(reviewed.destination)}</span>
                     )}
-                    <AddressValue address={destination} />
+                    <AddressValue address={reviewed?.destination} />
                   </span>
                 </DetailRow>
-                {memo && (
+                {reviewed?.memo && (
                   <DetailRow label="Memo">
-                    <span className="break-all">{memo}</span>
+                    <span className="break-all">{reviewed.memo}</span>
                   </DetailRow>
                 )}
                 <DetailRow label="Network">
@@ -1415,12 +1460,19 @@ export default function Send() {
                 </DetailRow>
               </div>
 
+              {lastPreviewRef.current?.memoUnchecked && (
+                <p className="rounded-lg bg-amber-500/10 px-3 py-2 text-xs leading-snug text-foreground">
+                  Could not check whether this account needs a memo. If you are sending to an
+                  exchange, add the memo it gave you.
+                </p>
+              )}
+
               {lastPreviewRef.current?.xdr && (
                 <AdvancedDetails
                   open={confirmXdrOpen}
                   onToggle={() => setConfirmXdrOpen((p) => !p)}
                 >
-                  {memo && <DetailRow label="Memo type">{memoType}</DetailRow>}
+                  {reviewed?.memo && <DetailRow label="Memo type">{reviewed.memoType}</DetailRow>}
                   <DetailRow label="Unsigned XDR">
                     <CopyValue value={lastPreviewRef.current.xdr} />
                   </DetailRow>
@@ -1457,7 +1509,7 @@ export default function Send() {
                   ? 'Updating...'
                   : loading
                     ? 'Sending...'
-                    : `Send ${amount} ${selectedAssetObj.code}`}
+                    : `Send ${reviewed?.amount ?? ''} ${reviewed?.assetCode ?? ''}`}
               </Button>
             </div>
           </>

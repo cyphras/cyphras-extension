@@ -14,7 +14,17 @@ import {
 import { getCuratedEvmTokens } from './evmAssets'
 import type { ChainBalance, ChainActivity } from '@ext-types/index'
 import { EVM_PROXY_BASE } from '@constants/backend'
-import { signTransactionXdr, signMessageSep53 } from './signers/stellar'
+import { signAuthEntryXdr, signTransactionXdr, signMessageSep53 } from './signers/stellar'
+import {
+  describeTransaction,
+  isShowable,
+  planAuthEntry,
+  type AuthEntryPlan,
+} from './signers/describe'
+import { assembleTx, type SorobanSimResult } from './signers/simulation'
+import { requestChanges, requestFields } from './signers/request'
+import { memoDestinations, memoVerdict } from './signers/memo'
+import { lookupMemoStatuses } from './memoLookup'
 import { deriveAccountAddresses } from './signers/addresses'
 import { bitcoinAddressFromPublicKey, deriveBitcoinKeyFromMnemonic } from './signers/bitcoin'
 import {
@@ -193,8 +203,6 @@ import {
   Contract,
   nativeToScVal,
   scValToNative,
-  SorobanDataBuilder,
-  authorizeEntry,
   xdr,
   rpc as SorobanRpc,
   contract as StellarContract,
@@ -248,6 +256,56 @@ function isAssetCode(v: unknown): v is string {
 
 function isNonEmptyString(v: unknown): v is string {
   return typeof v === 'string' && v.length > 0
+}
+
+// The wallet's network and account read again after approval: a request is signed only on the
+// network and account it was made on, which a network switch while its window is open would change.
+async function changedSince(
+  network: NetworkConfig,
+  publicKey: string
+): Promise<Record<string, string> | null> {
+  const live = await getActiveNetwork()
+  const session = await chrome.storage.session?.get(SESSION_KEY)
+  const [change] = requestChanges(
+    { networkPassphrase: network.passphrase, publicKey },
+    {
+      networkPassphrase: live.passphrase,
+      publicKey: (session?.[SESSION_KEY] as string | undefined) ?? null,
+    }
+  )
+  if (change === 'network') {
+    return {
+      code: 'NETWORK_MISMATCH',
+      message: 'The wallet network changed after this request; send it again',
+    }
+  }
+  if (change === 'account') {
+    return {
+      code: 'NOT_ALLOWED',
+      message: 'The wallet account changed after this request; send it again',
+    }
+  }
+  return null
+}
+
+// Refused before any window opens: the approval page could show nothing of it.
+const UNDECODABLE_TRANSACTION = {
+  code: 'INVALID_PARAMS',
+  message: 'Transaction could not be decoded',
+}
+
+// The approval page disables Sign on the same memoVerdict; this refusal backs that up.
+const MEMO_REQUIRED = {
+  code: 'INVALID_PARAMS',
+  message: 'The receiving account requires a memo',
+}
+
+function isDescribable(txXdr: string): boolean {
+  try {
+    return isShowable(describeTransaction(txXdr))
+  } catch {
+    return false
+  }
 }
 
 // Stores full XDR/data for approval windows so we don't truncate in URL params.
@@ -329,13 +387,6 @@ function scValSpecToXdr(spec: ScValSpec): xdr.ScVal {
   }
 }
 
-interface SorobanSimResult {
-  results?: Array<{ xdr?: string; auth?: string[] }>
-  minResourceFee?: string
-  transactionData?: string
-  error?: string
-}
-
 async function sorobanSimulate(rpcUrl: string, txXdr: string): Promise<SorobanSimResult | null> {
   try {
     const res = await fetch(rpcUrl, {
@@ -354,30 +405,6 @@ async function sorobanSimulate(rpcUrl: string, txXdr: string): Promise<SorobanSi
   } catch {
     return null
   }
-}
-
-function assembleTx(
-  baseTx: ReturnType<TransactionBuilder['build']>,
-  sim: SorobanSimResult
-): ReturnType<TransactionBuilder['build']> {
-  const baseFee = parseInt(baseTx.fee, 10)
-  const resourceFee = parseInt(sim.minResourceFee ?? '0', 10)
-
-  const builder = TransactionBuilder.cloneFrom(baseTx, { fee: String(baseFee + resourceFee) })
-
-  if (sim.transactionData) {
-    builder.setSorobanData(new SorobanDataBuilder(sim.transactionData).build())
-  }
-
-  // Soroban RPC returns auth under results[0].auth, not at the top level
-  const auth = (sim.results?.[0]?.auth ?? []).map((a) =>
-    xdr.SorobanAuthorizationEntry.fromXDR(a, 'base64')
-  )
-  builder.clearOperations()
-  const op = baseTx.operations[0] as Operation.InvokeHostFunction
-  builder.addOperation(Operation.invokeHostFunction({ ...op, auth }))
-
-  return builder.build()
 }
 
 function toJsonSafe(value: unknown): unknown {
@@ -1310,13 +1337,25 @@ async function handleExternalRequest(
           sendResponse({ error: { code: 'INVALID_PARAMS', message: 'xdr is required' } })
           return
         }
+        if (!isDescribable(xdr)) {
+          sendResponse({ error: UNDECODABLE_TRANSACTION })
+          return
+        }
 
         const activeNetwork = await getActiveNetwork()
         if (rejectForeignNetwork(payload, activeNetwork.passphrase, sendResponse)) return
         const networkPassphrase = activeNetwork.passphrase
+        const txMemoTargets = memoDestinations(xdr, txPubkey)
+        const txMemo =
+          txMemoTargets.length > 0 ? await lookupMemoStatuses(activeNetwork, txMemoTargets) : {}
 
         // Store full XDR in session storage - approval window reads from there (no truncation)
-        await storeApprovalPayload(id, { xdr, origin })
+        await storeApprovalPayload(id, {
+          xdr,
+          origin,
+          ...requestFields(activeNetwork, txPubkey),
+          ...(txMemoTargets.length > 0 ? { memoStatuses: JSON.stringify(txMemo) } : {}),
+        })
         const txParams = new URLSearchParams({ id, origin })
         const txApproved = await waitForApproval(id, `/sign-transaction?${txParams}`)
         await clearApprovalPayload(id)
@@ -1324,6 +1363,15 @@ async function handleExternalRequest(
         if (!txApproved) {
           trackSignRejected('transaction')
           sendResponse({ error: { code: 'USER_REJECTED', message: 'User rejected the request' } })
+          return
+        }
+        const txChange = await changedSince(activeNetwork, txPubkey)
+        if (txChange) {
+          sendResponse({ error: txChange })
+          return
+        }
+        if (memoVerdict(txMemoTargets, txMemo).required.length > 0) {
+          sendResponse({ error: MEMO_REQUIRED })
           return
         }
 
@@ -1454,12 +1502,24 @@ async function handleExternalRequest(
           sendResponse({ error: { code: 'INVALID_PARAMS', message: 'xdr is required' } })
           return
         }
+        if (!isDescribable(sasXdr)) {
+          sendResponse({ error: UNDECODABLE_TRANSACTION })
+          return
+        }
 
         const activeNetwork = await getActiveNetwork()
         if (rejectForeignNetwork(payload, activeNetwork.passphrase, sendResponse)) return
         const sasPassphrase = activeNetwork.passphrase
+        const sasMemoTargets = memoDestinations(sasXdr, sasPubkey)
+        const sasMemo =
+          sasMemoTargets.length > 0 ? await lookupMemoStatuses(activeNetwork, sasMemoTargets) : {}
 
-        await storeApprovalPayload(id, { xdr: sasXdr, origin })
+        await storeApprovalPayload(id, {
+          xdr: sasXdr,
+          origin,
+          ...requestFields(activeNetwork, sasPubkey),
+          ...(sasMemoTargets.length > 0 ? { memoStatuses: JSON.stringify(sasMemo) } : {}),
+        })
         const sasParams = new URLSearchParams({ id, origin })
         const sasApproved = await waitForApproval(id, `/sign-transaction?${sasParams}`)
         await clearApprovalPayload(id)
@@ -1468,12 +1528,18 @@ async function handleExternalRequest(
           sendResponse({ error: { code: 'USER_REJECTED', message: 'User rejected the request' } })
           return
         }
+        const sasChange = await changedSince(activeNetwork, sasPubkey)
+        if (sasChange) {
+          sendResponse({ error: sasChange })
+          return
+        }
+        if (memoVerdict(sasMemoTargets, sasMemo).required.length > 0) {
+          sendResponse({ error: MEMO_REQUIRED })
+          return
+        }
 
         try {
-          const tx = TransactionBuilder.fromXDR(sasXdr, sasPassphrase)
-          const keypair = Keypair.fromSecret(sasSecret)
-          tx.sign(keypair)
-          const signedXdr = tx.toEnvelope().toXDR('base64')
+          const signedXdr = signTransactionXdr(sasXdr, sasPassphrase, sasSecret)
 
           const res = await fetch(`${activeNetwork.horizonUrl}/transactions`, {
             method: 'POST',
@@ -1649,12 +1715,41 @@ async function handleExternalRequest(
           sendResponse({ error: { code: 'INVALID_PARAMS', message: 'entryXdr is required' } })
           return
         }
-
         const activeNetwork = await getActiveNetwork()
         if (rejectForeignNetwork(payload, activeNetwork.passphrase, sendResponse)) return
         const saePassphrase = activeNetwork.passphrase
 
-        await storeApprovalPayload(id, { entryXdr, origin })
+        let saePlan: AuthEntryPlan
+        try {
+          saePlan = planAuthEntry(entryXdr, saePubkey, saePassphrase)
+        } catch {
+          sendResponse({
+            error: { code: 'INVALID_PARAMS', message: 'Authorization entry could not be decoded' },
+          })
+          return
+        }
+        if (!saePlan.signable) {
+          sendResponse({
+            error: {
+              code: 'INVALID_PARAMS',
+              message: {
+                covered: 'Nothing to sign in this entry',
+                notOwnAccount: "This entry is not for this wallet's account",
+                noSlot: 'This entry has no single signature slot for this account',
+                unsupportedSigner: 'This entry has a signer address this wallet cannot sign with',
+                foreignSignature:
+                  'This entry already carries a signature this wallet cannot confirm',
+              }[saePlan.reason],
+            },
+          })
+          return
+        }
+
+        await storeApprovalPayload(id, {
+          entryXdr,
+          origin,
+          ...requestFields(activeNetwork, saePubkey),
+        })
         const saeParams = new URLSearchParams({ id, origin })
         const saeApproved = await waitForApproval(id, `/sign-auth-entry?${saeParams}`)
 
@@ -1665,20 +1760,15 @@ async function handleExternalRequest(
           sendResponse({ error: { code: 'USER_REJECTED', message: 'User rejected the request' } })
           return
         }
+        const saeChange = await changedSince(activeNetwork, saePubkey)
+        if (saeChange) {
+          sendResponse({ error: saeChange })
+          return
+        }
 
         try {
-          const keypair = Keypair.fromSecret(saeSecret)
-          const entry = xdr.SorobanAuthorizationEntry.fromXDR(entryXdr, 'base64')
-          // the entry's own expiration is passed back so the SDK signs it unchanged
-          const signed = await authorizeEntry(
-            entry,
-            keypair,
-            entry.credentials().address().signatureExpirationLedger(),
-            saePassphrase
-          )
-          sendResponse({
-            result: { signedAuthEntry: signed.toXDR('base64'), signerAddress: saePubkey },
-          })
+          const signedAuthEntry = await signAuthEntryXdr(entryXdr, saePassphrase, saeSecret)
+          sendResponse({ result: { signedAuthEntry, signerAddress: saePubkey } })
         } catch {
           sendResponse({
             error: {
@@ -2630,7 +2720,13 @@ async function handleExternalRequest(
             return
           }
 
-          const icAssembledTx = assembleTx(icBaseTx, icSim)
+          let icAssembledTx: ReturnType<typeof assembleTx>
+          try {
+            icAssembledTx = assembleTx(icBaseTx, icSim)
+          } catch (err) {
+            sendResponse({ error: { code: 'SIMULATE_FAILED', message: (err as Error).message } })
+            return
+          }
           const icAssembledXdr = icAssembledTx.toEnvelope().toXDR('base64')
 
           await storeApprovalPayload(id, {
@@ -2638,6 +2734,7 @@ async function handleExternalRequest(
             contractId: icContractId,
             method: icMethod,
             origin,
+            ...requestFields(icNetwork, icPubkey),
           })
           const icParams = new URLSearchParams({ id, origin })
           const icApproved = await waitForApproval(id, `/sign-transaction?${icParams}`)
@@ -2645,6 +2742,11 @@ async function handleExternalRequest(
 
           if (!icApproved) {
             sendResponse({ error: { code: 'USER_REJECTED', message: 'User rejected the request' } })
+            return
+          }
+          const icChange = await changedSince(icNetwork, icPubkey)
+          if (icChange) {
+            sendResponse({ error: icChange })
             return
           }
 
@@ -3165,6 +3267,7 @@ async function handleService(message: ServicePayload, sendResponse: (r: ServiceR
         publicKey: pubkey ?? undefined,
         failedAttempts,
         lockedUntil,
+        version: chrome.runtime.getManifest().version,
       })
       break
     }

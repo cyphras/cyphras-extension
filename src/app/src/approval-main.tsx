@@ -5,18 +5,24 @@ import { WalletProvider } from './context/WalletContext.tsx'
 import { NetworkProvider } from './context/NetworkContext.tsx'
 import { PreferencesProvider } from './context/PreferencesContext.tsx'
 import ApprovalApp from './ApprovalApp.tsx'
+import { AppErrorBoundary } from './components/AppErrorBoundary.tsx'
+import { VersionGate } from './components/VersionGate.tsx'
 import './index.css'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <HashRouter>
-      <WalletProvider>
-        <NetworkProvider>
-          <PreferencesProvider>
-            <ApprovalApp />
-          </PreferencesProvider>
-        </NetworkProvider>
-      </WalletProvider>
-    </HashRouter>
+    <AppErrorBoundary>
+      <VersionGate>
+        <HashRouter>
+          <WalletProvider>
+            <NetworkProvider>
+              <PreferencesProvider>
+                <ApprovalApp />
+              </PreferencesProvider>
+            </NetworkProvider>
+          </WalletProvider>
+        </HashRouter>
+      </VersionGate>
+    </AppErrorBoundary>
   </StrictMode>
 )

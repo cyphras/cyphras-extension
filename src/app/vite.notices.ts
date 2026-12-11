@@ -8,7 +8,7 @@ const NOTICES = 'THIRD-PARTY-NOTICES.txt'
 
 // Packages whose bundled file is a pre-built bundle that inlines its dependencies and ships no
 // source map naming them, so each is listed with everything it depends on.
-const PREBUILT = ['@stellar/stellar-sdk', 'snarkjs', 'ffjavascript']
+const PREBUILT = ['snarkjs', 'ffjavascript']
 
 // Third-party files this repository carries itself.
 const VENDORED: {
@@ -16,6 +16,13 @@ const VENDORED: {
   title: string
   text: () => string
 }[] = [
+  {
+    files: ['src/app/src/lib/stellarIdenticon.ts'],
+    title:
+      'stellar-identicon-js 1.0.0 (ported), Apache-2.0, https://github.com/Lobstrco/stellar-identicon-js',
+    text: () =>
+      readFileSync(resolve(ROOT, 'src/app/src/lib/stellar-identicon.LICENSE.txt'), 'utf8'),
+  },
   {
     files: ['src/app/src/assets/fonts/GeistPixel-Square.woff2'],
     title: 'Geist Pixel font, OFL-1.1, https://github.com/vercel/geist-font',
@@ -72,9 +79,9 @@ extension as distributed is therefore conveyed under GPL-3.0, whose full text en
 complete corresponding source is https://github.com/cyphras/cyphras-extension at the tag of the
 release.
 
-The build writes this file from the modules and files it ships. @stellar/stellar-sdk, snarkjs and
-ffjavascript ship pre-built bundles that include their dependencies without naming them, so every
-dependency they install is listed, including some their bundles leave out.`
+The build writes this file from the modules and files it ships. snarkjs and ffjavascript ship
+pre-built bundles that include their dependencies without naming them, so every dependency they
+install is listed, including some their bundles leave out.`
 
 const rel = (file: string) => relative(ROOT, file).split(sep).join('/')
 
@@ -248,6 +255,24 @@ function noticeOf(dir: string, meta: Meta, sibling: string | undefined): string 
     texts.push(tidy(readFileSync(join(dir, f), 'utf8')))
   }
   return texts.join('\n\n')
+}
+
+// The Stellar SDK must ship as one copy of its ESM source per build, resolved through the browser
+// field: base32.js has a Node entry that needs a Buffer global and a browser entry that does not.
+export function checkShippedSdk(builds: string[]): void {
+  for (const build of builds) {
+    const list = JSON.parse(readFileSync(join(LISTS, `${build}.json`), 'utf8')) as string[]
+    const count = (re: RegExp) => list.filter((f) => re.test(f)).length
+    const problems = [
+      count(/@stellar\/stellar-sdk\/lib\/esm\/base\/generated\/curr_generated\.js$/) > 1 &&
+        'more than one copy of the Stellar XDR definitions',
+      count(/node_modules\/@stellar\/stellar-base\//) > 0 && 'a separate @stellar/stellar-base',
+      count(/@stellar\/stellar-sdk\/(dist|lib\/cjs|lib\/axios)\//) > 0 &&
+        'a prebuilt, CommonJS or axios build of @stellar/stellar-sdk',
+      count(/node_modules\/base32\.js\/index\.js$/) > 0 && 'the Node entry of base32.js',
+    ].filter(Boolean)
+    if (problems.length > 0) throw new Error(`The ${build} build ships ${problems.join(', ')}`)
+  }
 }
 
 // Writes the notices for the builds' recorded files to the repository root and into dist.

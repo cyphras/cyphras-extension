@@ -1,5 +1,5 @@
 import type { ComponentType } from 'react'
-import { ListChecks, ReceiptText, RotateCcw } from 'lucide-react'
+import { FileSearch, Layers, ListChecks, RefreshCw, StickyNote } from 'lucide-react'
 import { BottomSheet } from '@/components/BottomSheet'
 import { Button } from '@/components/ui/button'
 
@@ -9,19 +9,29 @@ const ITEMS: {
   body: string
 }[] = [
   {
-    icon: ReceiptText,
-    title: 'Fee review',
-    body: 'When the network fee is high, you see it and the most you will pay first.',
-  },
-  {
-    icon: RotateCcw,
-    title: 'Restore the pool',
-    body: 'Bring the pool data back yourself if it drops out of storage, under Advanced.',
-  },
-  {
     icon: ListChecks,
-    title: 'Clearer private activity',
-    body: 'One row per payment, and plain words when a relayer does not send it.',
+    title: 'Clearer approvals',
+    body: 'The approval screen now shows every operation and authorization before you sign.',
+  },
+  {
+    icon: Layers,
+    title: 'Protocol 30 support',
+    body: 'Sign transactions and authorizations in the newer Stellar formats.',
+  },
+  {
+    icon: FileSearch,
+    title: 'Full contract addresses',
+    body: 'Addresses that start with W are shown in full when you sign.',
+  },
+  {
+    icon: StickyNote,
+    title: 'Memo check',
+    body: 'Cyphras stops a payment when the receiving account asks for a memo and none is added.',
+  },
+  {
+    icon: RefreshCw,
+    title: 'Smoother updates',
+    body: 'If an update is only half applied, Cyphras asks you to reload instead of showing an empty window.',
   },
 ]
 

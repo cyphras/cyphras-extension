@@ -103,8 +103,17 @@ export function InfoRow({ label, children }: InfoRowProps) {
   )
 }
 
-export function InfoCard({ children }: { children: React.ReactNode }) {
-  return <div className="rounded-xl bg-card divide-y divide-border overflow-hidden">{children}</div>
+// `label` makes the card a named group, read out before its rows.
+export function InfoCard({ children, label }: { children: React.ReactNode; label?: string }) {
+  return (
+    <div
+      role={label ? 'group' : undefined}
+      aria-label={label}
+      className="rounded-xl bg-card divide-y divide-border overflow-hidden"
+    >
+      {children}
+    </div>
+  )
 }
 
 export function ActionHeader({
@@ -137,12 +146,31 @@ export function TrustNote({ children }: { children: React.ReactNode }) {
   return <p className="text-center text-xs text-muted-foreground pb-1">{children}</p>
 }
 
-export function AddressChip({ publicKey }: { publicKey: string }) {
+// `full` shows the whole address, wrapped, and no avatar: the identicon is only checked for G, M and
+// C keys, and a W address must never read as its shorter C base.
+export function AddressChip({ publicKey, full = false }: { publicKey: string; full?: boolean }) {
+  if (full) {
+    return (
+      <span
+        title={publicKey}
+        aria-label={publicKey}
+        className="text-xs font-mono font-medium text-foreground break-all text-right"
+      >
+        {publicKey}
+      </span>
+    )
+  }
   const short = `${publicKey.slice(0, 4)}...${publicKey.slice(-4)}`
   return (
     <>
       <StellarAvatar publicKey={publicKey} size={18} />
-      <span className="text-sm font-mono font-medium text-foreground">{short}</span>
+      <span
+        title={publicKey}
+        aria-label={publicKey}
+        className="text-sm font-mono font-medium text-foreground"
+      >
+        {short}
+      </span>
     </>
   )
 }

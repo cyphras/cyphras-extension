@@ -162,8 +162,8 @@ export default function SettingsSecuritySecretKey() {
 
             <div className="rounded-xl bg-destructive/10 border border-destructive/20 px-4 py-3">
               <p className="text-xs text-destructive leading-relaxed">
-                Never share your secret key with anyone. Anyone with this key has full control of your
-                funds. Copying places it in your clipboard - clear it after use.
+                Never share your secret key with anyone. Anyone with this key has full control of
+                your funds. Copying places it in your clipboard - clear it after use.
               </p>
             </div>
           </div>

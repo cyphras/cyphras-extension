@@ -4,7 +4,15 @@ import { Button } from '@/components/ui/button'
 import { Layout } from '@/components/Layout'
 import { PasswordInput } from '@/components/PasswordInput'
 import { PASSWORD_RULES } from '@constants/services'
-import { AlertTriangle, RotateCcw, ChevronLeft, ArrowDownToLine, Plus, Check, Lock } from 'lucide-react'
+import {
+  AlertTriangle,
+  RotateCcw,
+  ChevronLeft,
+  ArrowDownToLine,
+  Plus,
+  Check,
+  Lock,
+} from 'lucide-react'
 
 type View = 'unlock' | 'reset-prompt' | 'reset-confirm' | 'overwrite-confirm'
 type PendingRoute = 'import' | 'create'
@@ -379,11 +387,7 @@ export default function Unlock() {
       footer={
         <div className="flex flex-col gap-3">
           {!isLocked && (
-            <Button
-              className="w-full"
-              onClick={handleUnlock}
-              disabled={loading || !password}
-            >
+            <Button className="w-full" onClick={handleUnlock} disabled={loading || !password}>
               {loading ? 'Unlocking...' : 'Unlock'}
             </Button>
           )}
